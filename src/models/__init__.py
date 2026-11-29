@@ -12,6 +12,10 @@ def build_model(architecture, static_dim=0, horizon=300, **settings):
         return LSTMForecaster(static_dim=static_dim, horizon=horizon, **settings)
     if architecture == "cnn_lstm":
         return CNNLSTMForecaster(static_dim=static_dim, horizon=horizon, **settings)
+    if architecture == "fusion_tft":
+        from .fusion_tft import FusionTFTForecaster
+
+        return FusionTFTForecaster(static_dim=static_dim, horizon=horizon, **settings)
     if architecture == "tft":
         return TFTForecaster(static_dim=static_dim, horizon=horizon, **settings)
     if architecture == "patchtst":
@@ -24,5 +28,5 @@ def build_model(architecture, static_dim=0, horizon=300, **settings):
         )
 
     raise ValueError(
-        f"Unsupported architecture: {architecture}. Choose from lstm, cnn_lstm, tft, patchtst."
+        f"Unsupported architecture: {architecture}. Choose from lstm, cnn_lstm, tft, fusion_tft, patchtst, patchtst_32."
     )

@@ -180,6 +180,8 @@ def train_run(
         "versions": {p: version(p) for p in ("torch", "numpy", "scipy", "pandas", "wfdb")},
         "synthetic": manifest["synthetic"],
     }
+    if architecture == "fusion_tft":
+        scientific["versions"]["pytorch-forecasting"] = version("pytorch-forecasting")
     signature = digest(scientific)
     recorded = (run / "run.json").exists()
     if recorded:
