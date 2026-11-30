@@ -122,3 +122,16 @@ def test_additive_ablation_adds_correction_to_baseline():
     with torch.no_grad():
         model.body.head.weight.zero_(), model.body.head.bias.zero_()
         assert torch.equal(model(x), x[:, -290:, 24:])
+
+
+def test_gate_floor_keeps_minimum_share_of_baseline():
+    from ptbxl_forecast.models import GatedBaselineCNNLSTM
+
+    model = GatedBaselineCNNLSTM(24, horizon=290, gate_floor=0.5, **SMALL["cnn_lstm"])
+    x = torch.randn(2, 700, 36)
+    with torch.no_grad():  # fully closed gate, no correction -> floor * baseline
+        model.gate.weight.zero_(), model.gate.bias.fill_(-50.0)
+        model.body.head.weight.zero_(), model.body.head.bias.zero_()
+        assert torch.allclose(model(x), 0.5 * x[:, -290:, 24:], atol=1e-6)
+    with pytest.raises(ValueError):
+        GatedBaselineCNNLSTM(24, horizon=290, gate_floor=1.0)

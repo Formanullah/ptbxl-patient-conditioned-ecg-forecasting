@@ -9,6 +9,9 @@ phase by phase. Each phase ends with a report and a recorded go/no-go decision i
 
 **Consolidated report (Phases 0–19): [reports/FINAL_REPORT.md](reports/FINAL_REPORT.md).**
 
+**Complete illustrated report and updated presentation (all phases and recent
+experiments): [reports/all_experiments/README.md](reports/all_experiments/README.md).**
+
 **Study guide (reading order, glossary, self-test): [reports/STUDY_GUIDE.md](reports/STUDY_GUIDE.md).**
 
 Presentation (32 slides with speaker notes): [reports/presentation/PTBXL_ECG_forecasting.pptx](reports/presentation/PTBXL_ECG_forecasting.pptx).
@@ -123,6 +126,64 @@ Bitwise reproducibility holds for the same hardware, torch build and
 reported results use multiple seeds.
 
 ## Reproducing the analyses
+
+### Exploratory longer-horizon pilot
+
+The original records contain 9.9 usable seconds, so increasing the forecast horizon
+requires shortening the history. This pilot defaults to 6 s of history and a 3.9 s
+forecast. It compares the `sn4`-gated CNN-LSTM at 100 and 50 Hz with hidden sizes
+128 and 64, using small patient-level subsets and two seeds:
+
+```sh
+uv run --locked python research/long_horizon_pilot.py
+# For example, try more data/epochs or the plain CNN-LSTM:
+uv run --locked python research/long_horizon_pilot.py --model plain \
+  --train-patients 1000 --epochs 10 --output results/long_horizon_plain.json
+uv run --locked python research/long_horizon_pilot.py --help
+```
+
+Use `0` for `--train-patients`, `--holdout-patients` or `--eval-patients` to use every
+patient, `--jobs N` to train seeds in parallel, and `--save-predictions` to store the
+fold-9 forecasts. `research/plot_forecasts.py` plots all 12 leads from saved forecasts.
+The full-data 7 s → 2.9 s run at 100 and 50 Hz is described in
+[reports/full_7s_2p9s/REPORT.md](reports/full_7s_2p9s/REPORT.md). `--model floor` (with
+`--gate-floor`), `--model additive` and `--model warp` modify the `sn4` skip
+path (including a learned time shift and period change); the resulting
+shape and timing improvement is in
+[reports/shape_improvement/REPORT.md](reports/shape_improvement/REPORT.md).
+
+Add `--save-checkpoints` to save the best-epoch weights for each seed alongside
+the JSON. To reload a gated checkpoint and forecast raw 100 Hz histories:
+
+```python
+import sys
+sys.path.insert(0, "research")  # run from the repository root
+from long_horizon_pilot import baseline, load_checkpoint
+from ptbxl_forecast.preprocessing import pack_baseline
+from ptbxl_forecast.training import predict
+
+model, pipe = load_checkpoint("results/long_horizon_saved_6s_3p9s_checkpoints/gated_50hz_h128_s42.pt")
+# histories is an array of shape (records, 600, 12), in mV
+sn4 = baseline(histories, pipe.history, pipe.horizon)
+packed = pack_baseline(histories, sn4, pipe.history)
+forecast = predict(model, pipe, packed)  # shape (records, 390, 12), at 100 Hz
+```
+
+The 50 Hz path uses anti-aliased resampling separately within the observed history
+and target; predictions are resampled back to 100 Hz before scoring against the
+original target. It can lose high-frequency ECG detail. Baselines are computed from
+the history only. All four metrics are patient-macro, using the existing 100 Hz
+evaluation code. The JSON result includes settings, scores, training logs and times.
+Existing output files are not overwritten.
+
+Fold 9 is used for exploratory comparison, not as an independent test; fold 10 was
+already used in the original study and is not accessed here. Small pilots are not
+proof of improvement: confirm promising candidates with more training, independent
+seeds and multi-fold validation, then evaluate on a genuinely independent dataset.
+The existing final model and its test report remain unchanged.
+The [pilot report](reports/LONG_HORIZON_PILOT.md) records the exploratory results.
+
+### Original study
 
 ```sh
 uv run python research/phase0_feasibility.py   # Phase 0, ~2 min on 38 cores; deterministic

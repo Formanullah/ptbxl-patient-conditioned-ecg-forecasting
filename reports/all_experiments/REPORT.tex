@@ -1,0 +1,636 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=24mm]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{pdflscape}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\definecolor{navy}{HTML}{20324A}
+\definecolor{teal}{HTML}{008678}
+\hypersetup{colorlinks=true,linkcolor=navy,urlcolor=teal,pdftitle={PTB-XL ECG forecasting: complete experiment report}}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small PTB-XL ECG forecasting}
+\fancyhead[R]{\small Complete experiment report}
+\fancyfoot[C]{\thepage}
+\setlength{\headheight}{14pt}
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{2em}
+\newcommand{\sn}{\texttt{sn4}}
+\newcommand{\mV}{\,\mathrm{mV}}
+\newcommand{\phase}[2]{\href{../phase#1/REPORT.md}{#2}}
+
+\begin{document}
+\begin{titlepage}
+  \vspace*{2cm}
+  {\color{teal}\large RESEARCH REPORT\par}
+  \vspace{0.35cm}
+  {\color{navy}\Huge\bfseries Patient-conditioned\\[2mm] ECG forecasting\par}
+  \vspace{0.6cm}
+  {\Large Complete experimental record and recent improvements\par}
+  \vspace{0.5cm}
+  {\large PTB-XL, 12 leads, Phases 0--19 and follow-up experiments\par}
+  \vspace{1.5cm}
+  \includegraphics[width=\textwidth]{figures/task_windows.png}
+  \vfill
+  \textbf{Status: research only.} The recent shape-preserving result is a
+  development-fold result, not a new independent test or a clinical validation.
+  This report documents previously performed work; preparing the report did not
+  retrain or rescore models.
+\end{titlepage}
+
+\section*{Executive summary}
+The study forecasts all 12 ECG leads from a short patient-specific history. The
+main task observes 7 seconds and predicts 2.9 seconds at 100 Hz. A longer-horizon
+pilot instead observes 6 seconds and predicts 3.9 seconds. We compare these
+settings only within their own protocols.
+
+The original frozen, six-seed \sn-gated CNN--LSTM achieved patient-macro MAE
+0.0850 mV on the one-time Phase 17 fold-10 test. It beat the flat and plain
+CNN--LSTM references across the study's metrics, but its beat shape and timing
+were worse than the simple \sn\ baseline. In a later full-data development run,
+the same weakness appeared on fold 9: MAE was 0.0859 mV, template MAE
+0.0883 mV and beat-timing error 109.5 ms.
+
+We then trained minimum-gate and additive variants and selected a blend using an
+internal holdout: 90\% additive plus 10\% gated, each a six-seed ensemble. On
+development fold 9, this blend achieved MAE 0.09810 mV, template MAE 0.06323 mV
+and timing error 89.2 ms. It is below the requested 0.0988 mV threshold by only
+0.00070 mV, while improving morphology and timing relative to the gated
+ensemble. The comparison is a trade-off: pointwise MAE became worse. A learned
+timing-warp trial was also run, but it did not improve the result.
+
+\textbf{Important interpretation.} Fold 9 was used in earlier development and
+the component models' fold-9 results were known before blend selection. The
+holdout used to choose the blend also controlled early stopping. The reported
+fold-9 result is therefore not a blinded, independent assessment, and the
+original fold-10 result is not a test of the new blend. Fold 10 has already
+been opened and is not fresh for future selection. None of the experiments
+establishes clinical suitability.
+
+\tableofcontents
+\clearpage
+
+\section{The task and how to read the results}
+\subsection{Inputs, outputs and units}
+The native PTB-XL records contain 1000 samples per lead at 100 Hz. A conversion
+artefact affects their final 10 samples, so the common cleaning rule removes the
+last 100 ms. The main task receives samples 0--699, or 7 seconds of 12-lead
+history, and predicts samples 700--989, or 2.9 seconds, in raw millivolts.
+The experimental 6-second history leaves 3.9 seconds of usable future in the
+same recording (Figure~\ref{fig:windows}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/task_windows.png}
+\caption{The main and exploratory tasks. The orange end segment is trimmed;
+the recording contains no extra, unobserved future beyond it.}
+\label{fig:windows}
+\end{figure}
+
+This is continuous waveform forecasting, not classification. \textbf{MAE in mV
+is not an accuracy percentage.} A lower number is better, but a small MAE alone
+does not prove that the QRS complexes have realistic shape or arrive at the
+correct time. For an intuitive explanation: if a sharp beat is predicted at the
+wrong time, pointwise error penalizes both the missed true beat and the
+extra predicted beat. A smooth prediction can therefore obtain a lower MAE
+without reproducing the clinically recognizable waveform.
+
+\subsection{Core vocabulary}
+\begin{description}
+\item[Flat baseline] The historical median for each lead is repeated as a
+constant forecast. It is a useful MAE reference, not a realistic beat.
+\item[\sn] Seasonal naive with up to four cycles: estimate the period from the
+observed history, average level-matched previous cycles and repeat them
+forward. It is a causal, non-learned reference and also supplies the models'
+skip path. It never uses the true future.
+\item[Oracle] A diagnostic that places history-derived beat shapes at the
+\emph{true future} R-peak times. This uses unavailable information and is not a
+deployable model or a fair production baseline.
+\item[Patient-macro] Compute each patient's error from their records, then
+average across patients so a patient with more records does not dominate.
+\item[Cross-validation (CV)] Train and evaluate across multiple patient-level
+folds. The original study used official folds 1--9 and retained fold 10 for the
+one-time final test.
+\end{description}
+
+\section{Data, splits and leakage protection}
+PTB-XL v1.0.3 is a public 12-lead ECG dataset. The original development pool
+contained 19,571 cleaned records from 16,945 patients in folds 1--9. The 12
+leads include mathematical dependencies: only eight are independent. Quality
+checks excluded 30 defective records in the development pool, identified
+baseline wander as an important difficulty, and established the end-trimming
+rule. Fold 9 also differed in device composition. These are dataset-specific
+observations, not guarantees about other hospitals or devices.
+
+All learned inputs and the causal \sn\ forecast are derived from the observed
+history only. Splits are by patient: record-level splitting would allow another
+record from the same person to leak across train and evaluation sets. Diagnostic
+statements, full-record flags and future-dependent filtering are not model
+inputs. Fold 10 was sealed during original development and unsealed once for
+Phase 17. The patient split prevents direct patient overlap but does not by
+itself guarantee generalization to a new hospital, time period or device.
+
+For the later 7 s $\rightarrow$ 2.9 s follow-ups, the exact split was:
+\begin{center}
+\begin{tabular}{lrrl}
+\toprule
+Partition & Records & Patients & Role\\
+\midrule
+Folds 1--8, excluding holdout & 13,904 & 12,006 & Fit model weights\\
+Internal patient holdout & 3,488 & 3,001 & Early stopping and blend selection\\
+Fold 9 & 2,179 & 1,938 & Development comparison\\
+\bottomrule
+\end{tabular}
+\end{center}
+The original Phase 17 models were instead trained with folds 1--9 and evaluated
+on fold 10 (2,198 records, 1,904 patients). The populations and purposes are
+different. Do not mix the two as if they were one matched test.
+
+\section{How forecasts are measured}
+\begin{longtable}{@{}p{0.22\textwidth}p{0.68\textwidth}@{}}
+\toprule
+Metric & Interpretation\\
+\midrule\endhead
+MAE & Mean absolute pointwise error, reported in mV, averaged per patient.
+Lower is better; it can reward smooth or flat outputs.\\
+DTW-MAE & Error after a constrained dynamic time alignment (a $\pm100$ ms
+band). It is more tolerant of small timing shifts but is not a substitute for
+measuring timing.\\
+Template MAE & Error between representative median beat templates in mV;
+assesses morphology separately from exact temporal placement.\\
+Beat timing & Capped symmetric distance between predicted and true R-peak
+times, in milliseconds. Detector failures and capping affect this metric.\\
+\bottomrule
+\end{longtable}
+The original Phase 6 comparison rule required a 95\% interval for the MAE
+difference to lie entirely below zero, with no shape or timing gatekeeper
+showing a significant worsening. Phase 8 compared six runs per arm with a
+bootstrap over runs \emph{and} patients. Its false-win probe fell from 41\%
+with the old rule to 2.8\% with the revised procedure.
+
+The recent 100/50 Hz and shape comparisons instead bootstrap patients while
+holding the saved ensemble forecasts fixed. Their intervals quantify patient
+sampling uncertainty, \emph{not} variation across retraining seeds. These two
+interval procedures are not interchangeable. The timing metric and \sn\ share
+an R-peak detector, which matters when interpreting timing.
+
+\section{Complete study: phases and decisions}
+Table~\ref{tab:phases} is a map of every phase. Phase 6 was performed before
+Phase 5 so preprocessing could be compared using the agreed metrics. The
+linked phase reports contain their preregistration, exact settings, results,
+figures and decision references.
+\small
+\begin{longtable}{@{}p{0.10\textwidth}p{0.30\textwidth}p{0.49\textwidth}@{}}
+\caption{All original phases, with question and main result.}
+\label{tab:phases}\\
+\toprule
+Phase & Question / experiment & Finding and decision\\
+\midrule\endfirsthead
+\toprule Phase & Question / experiment & Finding and decision\\
+\midrule\endhead
+\phase{0_feasibility}{0} & Baselines and timing oracle & Flat forecasts beat
+cycle repetition on pointwise MAE; timing uncertainty, not absent morphology,
+is the main bottleneck. Retain the task with richer evaluation.\\
+\phase{1_foundation}{1} & Reproducibility infrastructure & Locked environment,
+validated configuration, deterministic seeds, provenance and reproducible
+reruns.\\
+\phase{1_5_data}{1.5} & Download and verify data & Verify file hashes; upstream
+\texttt{RECORDS} is malformed and is not used to construct the record list.\\
+\phase{2_dataset}{2} & Characterize patients, leads and devices & Eight
+independent leads; device composition differs across folds and is associated
+with difficulty.\\
+\phase{3_quality}{3} & Signal defects and edge artefact & Exclude 30
+development defects and trim the final 100 ms; the main task becomes
+7 s $\rightarrow$ 2.9 s.\\
+\phase{4_leakage}{4} & Split and future-information audit & Use patient
+partitions, history-only signal inputs and causal preprocessing; seal fold 10.\\
+\phase{6_evaluation}{6} & Design evaluation & Pointwise metrics can prefer a
+flat line over a slightly shifted beat. Adopt MAE plus three gatekeepers.\\
+\phase{5_preprocessing}{5} & Filters, scalers, augmentation, features &
+Effects were small. After the seeded recheck, adopt raw-mV targets and a
+causal 0.67 Hz baseline/residual decomposition as input.\\
+\phase{7_data_efficiency}{7} & Data size and seeding & More data showed
+diminishing MAE returns but did not solve timing; a seeding bug was fixed.
+Use the full pool.\\
+\phase{8_validation}{8} & Prevent false discoveries & Six runs per arm and a
+run-and-patient bootstrap reduced false wins in the study's probe; screen on
+fold 9 and confirm shortlisted models with CV.\\
+\phase{9_models}{9} & CNN, LSTM, CNN--LSTM, reduced PatchTST, Transformer &
+CNN--LSTM had the lowest CV MAE, but all L1 families failed to beat \sn\
+on the full metric set. Keep 12 outputs.\\
+\phase{10_objectives}{10} & Derivative, spectral and \sn-gated objectives &
+The gated CNN--LSTM beats flat and plain L1 on all metrics; it still loses to
+\sn\ on morphology and timing. Spectral helps shape at an MAE cost.\\
+\phase{11_tuning}{11} & Capacity and other hyperparameters & Hidden size 256
+slightly improves fold-9 MAE; this choice is revisited in Phase 12.\\
+\phase{12_robustness}{12} & Cross-fold, subgroup and missing-lead checks &
+Hidden 256 worsens shape and timing across CV, so freeze hidden 128. AF/flutter
+and missing lead II remain weaknesses.\\
+\phase{13_plausibility}{13} & Beat amplitude and lead relations & In the
+analyzed hidden-256 model, beat amplitude is about 28\% of reference and limb
+relations are violated in 19\% of records.\\
+\phase{14_patient_errors}{14} & Patient and subgroup error analysis &
+AF/flutter, hypertrophy, pacing and baseline wander are associated with
+difficulty; the device effect changes after adjustment.\\
+\phase{15_signal_errors}{15} & Signal predictability and gate behavior &
+Benefits over L1 concentrate in periodic histories; the gate tracks
+periodicity. These analyses also use hidden 256.\\
+\phase{16_final}{16} & Freeze the final model & Hidden-128 \sn-gated
+CNN--LSTM, six seeds and weight hashes fixed before opening fold 10.\\
+\phase{17_test}{17} & One-time fold-10 assessment & Ensemble MAE 0.0850 mV;
+better than flat and plain L1 by the original rule, but worse than \sn\ in
+template and timing.\\
+\phase{18_ablations}{18} & Remove gate, skip path or decomposition &
+The skip path contributes timing; removing the gate trades MAE for shape.
+These are hidden-256 fold-9 ablations, not a change to the frozen model.\\
+\href{../FINAL_REPORT.md}{19} & Consolidate documentation & Publish the
+decision log, phase evidence and original consolidated report.\\
+\bottomrule
+\end{longtable}
+\normalsize
+
+\section{Original experiments in detail}
+\subsection{Feasibility and the timing oracle (Phase 0)}
+On the original exploratory 7 s $\rightarrow$ 3 s task, the history-median
+baseline had MAE 0.1104 mV, \sn\ had 0.1178 mV, and the diagnostic with true
+future beat times had 0.0741 mV. Oracle MAE is about 34\% below the median
+baseline, but it cannot be used prospectively. Knowing only the true
+\emph{average} future period helped much less than knowing each true beat
+time. This showed that preserving morphology is possible if timing is known,
+not that the model can know the future.
+
+\subsection{Models under L1 loss (Phase 9)}
+Five model families were screened with six seeds per family on fold 9. The
+following table shows the \emph{six-seed ensemble} values, not the later
+cross-validation means. Reduced PatchTST is the CPU-sized implementation
+actually tested; it is not evidence about every PatchTST configuration.
+\begin{center}
+\begin{tabular}{lrrr}
+\toprule Family & MAE (mV) & Template (mV) & Timing (ms)\\
+\midrule
+CNN & 0.0952 & 0.1050 & 259\\
+LSTM & 0.1021 & 0.1045 & 254\\
+CNN--LSTM & 0.0874 & 0.1288 & 267\\
+Reduced PatchTST & 0.0951 & 0.1160 & 276\\
+Transformer & 0.0922 & 0.1090 & 283\\
+\sn\ reference & 0.1218 & 0.0642 & 89\\
+\bottomrule
+\end{tabular}
+\end{center}
+CNN--LSTM, Transformer and the CNN reference were also run in nine-fold CV
+with three seeds per fold. Their mean MAEs were 0.0866, 0.0916 and 0.0940 mV,
+respectively. CNN--LSTM had better MAE than CNN in all nine folds, but
+its template error was worse. Thus the original gatekeeper rule did not
+declare an overall architecture winner. An archived TFT result used a
+different configuration and was \emph{not} a directly comparable Phase 9 arm.
+
+\subsection{Objective, tuning and robustness (Phases 10--12)}
+The plain L1 CNN--LSTM commonly learned slowly varying components and largely
+omitted QRS complexes. Phase 10 tested a first-difference penalty, a
+multi-resolution spectral loss, and \sn\ conditioning. On nine-fold CV,
+the gated model's MAE/template/timing were 0.0850 mV / 0.0881 mV / 109 ms;
+plain L1 was 0.0866 / 0.1310 / 270 ms, and \sn\ was 0.1167 / 0.0648 / 88 ms.
+The gated model beat the plain model on these metrics but remained worse than
+\sn\ on shape and timing. Spectral training improved shape relative to L1
+at a pointwise-MAE cost; the derivative loss did not help. Only CNN--LSTM
+was carried through this objective comparison.
+
+Fold-9 tuning initially favored LSTM hidden size 256 by approximately
+0.00077 mV MAE. Nine-fold confirmation showed worse template error in 8/9
+folds and timing in 9/9, so Phase 12 reverted the frozen model to hidden 128.
+The robustness analysis found that benefits were less reliable in AF/flutter
+and that missing lead II was a notable failure. Phases 12--15 and 18
+primarily analyzed the hidden-256 configuration; their detailed numbers should
+not be presented as measurements of the frozen hidden-128 model.
+
+\subsection{Plausibility and error analyses (Phases 13--15)}
+The analyzed hidden-256 gated model often reproduced beat counts but attenuated
+amplitude to roughly 28\% of reference and violated limb-lead relations in
+19\% of records under that phase's criterion. It therefore should not be
+described as physiologically faithful simply because MAE is low. Error was
+associated with irregular rhythm, hypertrophy, pacing and baseline wander.
+After adjustment, the apparent device effect changed, so the unadjusted
+device association should not be read as a causal explanation.
+Improvements over plain L1 were strongest for periodic histories; gate values
+correlated with a periodicity measure ($\rho\approx0.47$). These are
+associations within the analyzed data, not a diagnosis of individual patients.
+
+\subsection{Frozen model and original fold-10 test (Phases 16--17)}
+The frozen model has two strided 1-D convolutions and a two-layer LSTM with
+hidden size 128. The causal baseline/residual decomposition produces 24
+input channels from 12 leads. A hidden representation $h$ feeds a gate and
+correction head:
+\[
+  \widehat y_{\mathrm{gated}}
+  = \sigma(g(h))\odot \sn + c(h).
+\]
+The prediction is the mean of six independently trained models. Figure
+\ref{fig:model} shows the information flow. The forecast remains in raw mV.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/model_overview.png}
+\caption{Both the repeated-cycle path and the neural-network path use only the
+observed history. The two paths are combined in the forecast head.}
+\label{fig:model}
+\end{figure}
+
+On 24 November 2026, Phase 17 evaluated the already-frozen model once on fold 10:
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule Forecast & MAE & DTW-MAE & Template & Timing (ms)\\
+\midrule
+Final gated & 0.0850 & 0.0682 & 0.0902 & 110\\
+Plain L1 CNN--LSTM & 0.0861 & 0.0749 & 0.1363 & 270\\
+Flat & 0.1207 & 0.1207 & 0.1055 & 299\\
+\sn & 0.1239 & 0.0819 & 0.0660 & 88\\
+\bottomrule
+\end{tabular}
+\end{center}
+Errors except timing are in mV and are patient-macro six-seed ensemble
+scores where applicable. The original run-and-patient analysis found the
+final model's MAE difference versus plain L1 was $-0.0017$ mV
+[\,${-0.0026}$, ${-0.0009}$\,]. It also showed worse template and timing
+than \sn. Those primary-analysis deltas compare runs; they need not equal
+simple subtraction of the ensemble columns above. This test occurred before
+the later shape-preserving blend existed.
+
+\subsection{What the ablations changed (Phase 18)}
+With the hidden-256 configuration on fold 9, removing the gate gave
+\sn\ plus a correction: the comparison reported about +0.0161 mV worse MAE,
+but about $-0.0291$ mV template error and $-37.2$ ms timing error compared
+with its gated reference. Providing \sn\ only as an input rather than a skip
+path gave timing of about 264 ms; thus the skip path mattered in that setup.
+Raw input beat the decomposition on that single development fold by about
+0.0011 mV in the run-level comparison, but this was not CV-confirmed. The
+frozen model was not retroactively changed.
+
+\section{Recent follow-up: longer forecasting horizon}
+The exploratory longer-horizon pilot used 6 s of history and predicted 3.9 s.
+It used two seeds (42 and 123) and the same 300 selected fold-9 patients
+(334 records) for every row, with training and early-stopping patients drawn
+from folds 1--8. Fold 10 was not used. These are exploratory patient-macro
+ensemble scores, not significance tests.
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule Setting & Train patients & Max epochs & MAE & Template\\
+\midrule
+100 Hz, hidden 128 & 400 & 3 & 0.1083 & 0.0771\\
+50 Hz, hidden 128 & 400 & 3 & 0.1083 & 0.0771\\
+100 Hz, hidden 64 & 400 & 3 & 0.1090 & 0.0776\\
+50 Hz, hidden 64 & 400 & 3 & 0.1089 & 0.0800\\
+100 Hz, hidden 128 & 1,500 & 10 & 0.1011 & 0.0862\\
+50 Hz, hidden 128 & 1,500 & 10 & 0.1008 & 0.0857\\
+100 Hz, hidden 128 & 2,000 & 20 & 0.0997 & 0.0887\\
+50 Hz, hidden 128 & 2,000 & 20 & 0.0988 & 0.0889\\
+\bottomrule
+\end{tabular}
+\end{center}
+The more precise last MAE was approximately 0.0988158 mV, slightly
+\emph{above} 0.0988 despite rounding to four decimals. More data and training
+improved MAE in this pilot while template error increased. A shorter history,
+different horizon, patient subset and training budget make these results
+inappropriate for direct ranking against the 7 s $\rightarrow$ 2.9 s task.
+See the \href{../LONG_HORIZON_PILOT.md}{pilot report} for DTW and timing
+as well as individual training settings.
+
+\section{Recent follow-up: full data and sampling rate}
+In the 29 November 2026 full-data follow-up, the main-task gated model used
+width 64 at both 100 Hz and 50 Hz, two LSTM
+layers of hidden size 128, L1 loss, AdamW learning rate 0.001, batch size 64,
+at most 100 epochs and early-stopping patience 5. The six seeds were 42, 123,
+999, 7, 2024 and 31337. The best 100 Hz checkpoints were at epochs 42--54;
+50 Hz best checkpoints were at epochs 44--53. No run reached the 100-epoch
+cap. The holdout selected the checkpoint for each run.
+
+The 50 Hz path anti-alias filters the history and target \emph{separately},
+then upsamples forecasts for evaluation on the original 100 Hz target grid.
+It loses information above the 25 Hz Nyquist frequency. \sn\ is computed
+from the observed 100 Hz history. The 100 Hz and 50 Hz gated ensembles
+reported on the entire fold 9:
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule Setting & MAE & DTW-MAE & Template & Timing (ms)\\
+\midrule
+100 Hz & 0.085932 & 0.068623 & 0.088289 & 109.46\\
+50 Hz & 0.086588 & 0.0691 & 0.08764 & 104.53\\
+\sn & 0.122009 & 0.079885 & 0.064247 & 89.15\\
+\bottomrule
+\end{tabular}
+\end{center}
+The fixed-ensemble patient bootstrap gave 50 Hz minus 100 Hz MAE
++0.0007 mV [0.0004, 0.0009] and timing $-4.9$ ms [$-6.6$, $-3.2$].
+Reported run times were roughly 43--51 minutes per 100 Hz model and 35--41
+minutes per 50 Hz model in that environment, not a controlled per-epoch
+benchmark. Both remained smoother than \sn. The 100 Hz path preserves
+high-frequency information and is the safer default if speed is not decisive.
+
+\section{Recent follow-up: improving waveform shape}
+\subsection{Three variants and the selection rule}
+The shape-improvement follow-up was documented on 30 November 2026.
+Let $b=\sn$ and $c(h)$ be the learned correction. These models keep the
+same history, data split, 100 Hz grid, loss, seeds and general training
+settings as the full-data run:
+\begin{align*}
+  \widehat y_{\mathrm{gated}} &= \sigma(g(h))\odot b + c(h),\\
+  \widehat y_{\mathrm{floor}} &= (0.5+0.5\sigma(g(h)))\odot b + c(h),\\
+  \widehat y_{\mathrm{additive}} &= b+c(h).
+\end{align*}
+The minimum gate guarantees at least a 0.5 coefficient on the \sn\ skip
+path, \emph{not} a minimum final beat amplitude: the correction could cancel
+that contribution. Best-checkpoint epochs were 33--62 for the minimum-gate
+models and 58--71 for the additive models.
+
+Each variant was averaged across six seeds. Candidates included these
+ensembles, \sn\ and a grid of weighted blends with the gated ensemble.
+The holdout rule selected the smallest template MAE subject to holdout
+MAE $\leq 0.0988-0.002=0.0968$ mV. The selected forecast was:
+\[
+  \widehat y_{\mathrm{chosen}} =
+  0.9\overline{\widehat y}_{\mathrm{additive}}
+  + 0.1\overline{\widehat y}_{\mathrm{gated}}.
+\]
+This is a blend of \textbf{12 models}, not one trained network. Its holdout
+MAE was 0.09624 mV. The holdout also drove early stopping, and the component
+models' fold-9 scores had already been printed before the selection.
+The rule used holdout numbers, but this history prevents calling the
+development result blinded or independent.
+
+\subsection{What improved, and what got worse}
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule Forecast & MAE & DTW-MAE & Template & Timing (ms)\\
+\midrule
+\sn & 0.122009 & 0.079885 & 0.064247 & 89.15\\
+Original gated & 0.085932 & 0.068623 & 0.088289 & 109.46\\
+Minimum gate 0.5 & 0.089653 & 0.063047 & 0.074335 & 90.46\\
+Additive, no gate & 0.100710 & 0.057705 & 0.063529 & 89.20\\
+Chosen blend & 0.098096 & 0.057385 & 0.063231 & 89.19\\
+\bottomrule
+\end{tabular}
+\end{center}
+All rows are development fold-9, patient-macro scores on the 100 Hz grid;
+errors other than timing are in mV. The chosen blend satisfies the stated
+0.0988 mV target on this fold by 0.000704 mV. This margin is small and may
+not persist on new patients. The minimum-gate model is a different trade-off:
+it provides a larger MAE margin but worse template error than the blend.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/metric_comparison.png}
+\caption{Selected development-fold results. The dashed line is the requested
+MAE threshold. Shape-preserving forecasts trade lower morphology error for
+higher pointwise MAE; timing warp was a negative follow-up.}
+\label{fig:tradeoff}
+\end{figure}
+
+For the chosen blend minus the original gated ensemble, patient-cluster
+bootstrap differences (95\% intervals; 2,000 resamples, fixed ensembles) were
++0.01216 mV MAE [0.01116, 0.01311], $-0.02506$ mV template
+[$-0.02683$, $-0.02314$], and $-20.27$ ms timing [$-22.65$, $-18.04$].
+Against \sn, differences were $-0.02391$ mV MAE, $-0.00102$ mV template,
+and +0.04 ms timing, with a timing interval including zero. The small
+template advantage over \sn\ should not be presented as a major or
+clinically established improvement.
+
+\subsection{Examples, not proof for every patient}
+Figure~\ref{fig:example} compares actual predictions for ECG 5139, the
+preselected median record by gated-model record MAE. It illustrates that the
+gated forecast can be very smooth and that the blend can restore visible
+oscillations, but it also shows substantial remaining timing and amplitude
+errors. The appendix shows all 12 leads for the preselected 10th-, 50th- and
+90th-percentile examples. These examples were selected by the original gated
+model's error, not by improvement of the blend; they do not establish that
+every patient benefits.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/two_lead_comparison.png}
+\caption{Same record and target in both columns. Grey is the final second of
+observed history, black is the true future, and dashed color is the forecast.
+The red dotted boundary marks 7 s. Individual lead scales differ.}
+\label{fig:example}
+\end{figure}
+
+\subsection{Learned time warp: negative result}
+A further six-seed variant predicted a bounded global shift ($\pm20$ samples,
+or $\pm200$ ms) and scale adjustment ($\pm8\%$) to re-time \sn\ before adding
+the learned correction. Its timing parameters were initialized to the identity;
+the correction network was randomly initialized, not loaded from a trained
+additive model. It was trained with the same general data and L1 settings.
+
+The fold-9 ensemble scored MAE 0.10552 mV, template 0.06502 mV and timing
+89.89 ms, worse than the chosen blend on all three values. Best epochs were
+13--27. In an examination of 400 holdout records from three seeds, mean
+shifts were about 0.2 sample and rate changes stayed below 1\%. These
+observations do not establish why the trial underperformed. It was not added
+to the blend selection, and the prior blend remains the reported development
+choice.
+
+\section{Limitations and responsible interpretation}
+\begin{itemize}
+\item \textbf{No fresh independent test for the improvement.} Fold 9 was
+reused in development; original fold 10 was opened once before this blend
+existed. Validate a frozen selection on a genuinely new dataset or
+prospectively collected patient cohort.
+\item \textbf{No clinical validation.} These signal metrics and examples do
+not assess diagnostic utility, treatment decisions, safety or downstream
+clinical performance.
+\item \textbf{Shape is not solved.} Sharp predictions can be mistimed; lead
+consistency, beat amplitude, irregular rhythms and missing leads remain
+concerns. The new blend's template margin over \sn\ is small.
+\item \textbf{Sampling and selection uncertainty.} Recent bootstrap intervals
+condition on fixed ensembles. They exclude training-seed variability,
+multiple selection decisions and distribution shifts.
+\item \textbf{Threshold is fragile.} The development-fold MAE margin below
+0.0988 mV is only about 0.7 microvolt; it is not a guaranteed bound on a
+new population. MAE is not a classification accuracy.
+\item \textbf{Compute and generality.} The 12-model blend is more expensive
+than one network, the 50 Hz path discards high-frequency information, and
+the reduced Transformer-family configurations were limited by CPU budget.
+\end{itemize}
+
+\section{Reproducing the work}
+The exact phase commands and preregistrations are linked from
+\href{../FINAL_REPORT.md}{the original consolidated report}. The
+\href{../../README.md}{repository README} describes environment and PTB-XL
+setup; the \href{../LONG_HORIZON_PILOT.md}{pilot},
+\href{../full_7s_2p9s/REPORT.md}{full-data} and
+\href{../shape_improvement/REPORT.md}{shape-improvement} reports give their
+individual commands. The later checkpoints, predictions and JSON files are
+stored under Git-ignored \texttt{results/}; they are needed to regenerate
+figures and to run blend selection. Report and slide rebuilds use the
+included generated figures. Training is computationally expensive; adjust
+job and thread counts to available resources without changing the model
+settings.
+
+From the repository root, an example of the full 100/50 Hz run is:
+\begin{verbatim}
+uv run --locked python research/long_horizon_pilot.py --model gated \
+  --history 700 --horizon 290 --rates 100 50 --hidden 128 \
+  --seeds 42 123 999 7 2024 31337 --train-patients 0 \
+  --holdout-patients 0 --eval-patients 0 --epochs 100 --patience 5 \
+  --jobs 12 --threads 3 --save-checkpoints --save-predictions \
+  --output results/full_7s_2p9s.json
+\end{verbatim}
+For the minimum-gate, additive, blend and warp commands, use the linked
+shape-improvement report. Do not rerun the one-time fold-10 test or treat it
+as a fresh test. To rebuild the new assets once the saved results are present:
+\begin{verbatim}
+uv run --locked python reports/all_experiments/build_figures.py
+uv run --locked python reports/all_experiments/build_presentation.py
+cd reports/all_experiments
+pdflatex -interaction=nonstopmode -halt-on-error REPORT.tex
+pdflatex -interaction=nonstopmode -halt-on-error REPORT.tex
+\end{verbatim}
+The accompanying README includes an accessible reading order and links to
+all generated figures, slide files and presenter notes.
+
+\clearpage
+\appendix
+\section{All 12 output leads: three preselected examples}
+The next three landscape figures display the chosen blend and observed
+waveforms for every output lead. Records are at the 10th, 50th and 90th
+percentiles of \emph{original gated-model record MAE}; they were not selected
+because the blend looks good. Each panel has its own vertical scale. The
+vertical dotted line marks the forecast boundary at 7 seconds. A qualitative
+record cannot establish population performance.
+
+\clearpage
+\begin{landscape}
+\begin{figure}[p]
+\centering
+\includegraphics[width=0.97\linewidth]{figures/all_leads_q10.png}
+\caption{ECG 19978: approximately the 10th percentile of gated record MAE.
+Grey: history; black: true future; teal dashed: chosen blend.}
+\end{figure}
+\end{landscape}
+\clearpage
+\begin{landscape}
+\begin{figure}[p]
+\centering
+\includegraphics[width=0.97\linewidth]{figures/all_leads_q50.png}
+\caption{ECG 5139: approximately the 50th percentile of gated record MAE.
+Remaining mismatched beat timing and amplitude are visible across leads.}
+\end{figure}
+\end{landscape}
+\clearpage
+\begin{landscape}
+\begin{figure}[p]
+\centering
+\includegraphics[width=0.97\linewidth]{figures/all_leads_q90.png}
+\caption{ECG 15125: approximately the 90th percentile of gated record MAE.
+The chosen forecast is not necessarily at the same percentile.}
+\end{figure}
+\end{landscape}
+
+\end{document}
