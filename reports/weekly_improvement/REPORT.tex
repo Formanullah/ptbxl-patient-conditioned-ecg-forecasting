@@ -1,0 +1,312 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=24mm]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{pdflscape}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\definecolor{navy}{HTML}{20324A}
+\definecolor{teal}{HTML}{008678}
+\hypersetup{colorlinks=true,linkcolor=navy,urlcolor=teal,pdftitle={This week's ECG forecasting improvements}}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small PTB-XL forecasting improvements}
+\fancyhead[R]{\small 29--30 November 2026}
+\fancyfoot[C]{\thepage}
+\setlength{\headheight}{14pt}
+\setlength{\parskip}{0.45em}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{2em}
+\newcommand{\sn}{\texttt{sn4}}
+
+\begin{document}
+\begin{titlepage}
+  \vspace*{2cm}
+  {\color{teal}\large WEEKLY EXPERIMENT REPORT\par}
+  \vspace{0.35cm}
+  {\color{navy}\Huge\bfseries Improving ECG\\[2mm] forecast shape\par}
+  \vspace{0.6cm}
+  {\Large This week's training and follow-up experiments\par}
+  \vspace{0.4cm}
+  {\large PTB-XL, 12 leads, 7 s observed $\rightarrow$ 2.9 s forecast\par}
+  \vspace{1.3cm}
+  \includegraphics[width=\textwidth]{figures/task_windows.png}
+  \vfill
+  \textbf{Scope:} only the forecasting and model-improvement experiments of
+  29--30 November 2026, not the complete earlier study.
+
+  \textbf{Status: research only.} The selected result is from development
+  fold 9, not an independent test or clinical validation.
+\end{titlepage}
+
+\section*{Summary}
+This week we (1) explored a longer 3.9-second forecast, (2) trained full-data
+six-seed CNN--LSTM ensembles on the main 7 s $\rightarrow$ 2.9 s task at
+100 Hz and 50 Hz, and (3) worked on the model's main weakness: low pointwise
+MAE but overly smooth, damped heartbeats.
+
+The selected forecast averages two six-seed ensembles (12 models):
+\[
+\widehat{y}_{\mathrm{blend}} = 0.9\,\overline{\widehat{y}}_{\mathrm{additive}}
+ + 0.1\,\overline{\widehat{y}}_{\mathrm{gated}}.
+\]
+On development fold 9 it reached MAE 0.098096 mV, template MAE 0.063231 mV and
+beat-timing error 89.19 ms. This is below the requested 0.0988 mV target by only
+0.000704 mV. Compared with the original gated ensemble, beat shape and timing
+improve markedly while MAE gets worse. A learned timing-warp variant did not help.
+
+\textbf{Caution.} Fold 9 was used in earlier development, the component models'
+fold-9 scores were visible before the blend was chosen, and the internal holdout
+used for selection also drove early stopping. This is not a blinded or
+independent test, and nothing here is clinical validation.
+
+\tableofcontents
+\clearpage
+
+\section{Task and how to read the results}
+After trimming a 100 ms conversion artefact, each PTB-XL record has 9.9 s of
+usable 100 Hz signal. The main task observes 7 s (700 samples per lead) and
+forecasts the next 2.9 s (290 samples) for all 12 leads, in raw mV. The
+exploratory pilot observes 6 s and forecasts 3.9 s (Figure~\ref{fig:windows}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/task_windows.png}
+\caption{The two forecasting windows used this week. They are different tasks,
+so their scores cannot be ranked directly.}
+\label{fig:windows}
+\end{figure}
+
+\textbf{Baseline \sn.} Estimates the heartbeat period from the observed history,
+averages up to four previous cycles and repeats them forward. It uses no future
+data.
+
+\textbf{Original model.} A CNN--LSTM summarises the history as $h$ and outputs
+\(\sigma(g(h))\odot\sn + c(h)\): a learned gate scales the repeated beats and a
+correction is added (Figure~\ref{fig:model}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/model_overview.png}
+\caption{The repeated-cycle skip path and the neural network both use only the
+observed history.}
+\label{fig:model}
+\end{figure}
+
+\textbf{Metrics} (all lower is better, averaged per patient):
+\begin{itemize}
+\item \textbf{MAE} --- pointwise voltage error in mV. It is \emph{not} a
+classification accuracy, and it can reward smooth forecasts that skip sharp beats.
+\item \textbf{DTW-MAE} --- error after a limited ($\pm100$ ms) time alignment.
+\item \textbf{Template MAE} --- error of the median beat shape (morphology).
+\item \textbf{Beat timing} --- distance between predicted and true R peaks, in ms.
+\end{itemize}
+A sharp beat predicted slightly late is penalised twice by MAE (missed true beat
+plus misplaced predicted beat), which is why the four metrics are reported
+together.
+
+\section{Exploratory longer-horizon pilot (6 s $\rightarrow$ 3.9 s)}
+Two seeds (42, 123); training and early-stopping patients from folds 1--8; every
+row scored on the same 300 fold-9 patients (334 records).
+
+\begin{center}
+\small
+\begin{tabular}{lrrrrr}
+\toprule
+Setting & Train patients & Max epochs & MAE & DTW-MAE & Template\\
+\midrule
+100 Hz, hidden 128 & 400 & 3 & 0.1083 & 0.0826 & 0.0771\\
+50 Hz, hidden 128 & 400 & 3 & 0.1083 & 0.0830 & 0.0771\\
+100 Hz, hidden 64 & 400 & 3 & 0.1090 & 0.0820 & 0.0776\\
+50 Hz, hidden 64 & 400 & 3 & 0.1089 & 0.0826 & 0.0800\\
+100 Hz, hidden 128 & 1,500 & 10 & 0.1011 & 0.0811 & 0.0862\\
+50 Hz, hidden 128 & 1,500 & 10 & 0.1008 & 0.0809 & 0.0857\\
+100 Hz, hidden 128 & 2,000 & 20 & 0.0997 & 0.0822 & 0.0887\\
+50 Hz, hidden 128 & 2,000 & 20 & 0.098816 & 0.0821 & 0.0889\\
+\bottomrule
+\end{tabular}
+\end{center}
+More data and epochs lowered MAE but increased template error. The best exact
+MAE, 0.0988158 mV, is slightly \emph{above} 0.0988 mV. With two seeds and one
+patient subset this pilot is exploratory only; the user then chose the
+7 s $\rightarrow$ 2.9 s task for full training.
+
+\section{Full-data training and sampling rate}
+\begin{center}
+\begin{tabular}{lrrl}
+\toprule
+Partition & Records & Patients & Role\\
+\midrule
+Training, folds 1--8 & 13,904 & 12,006 & Fit weights\\
+Internal patient holdout & 3,488 & 3,001 & Early stopping, selection\\
+Fold 9 & 2,179 & 1,938 & Development evaluation\\
+\bottomrule
+\end{tabular}
+\end{center}
+Settings: width 64, two LSTM layers of hidden size 128, L1 loss, AdamW
+(learning rate 0.001), batch 64, at most 100 epochs, patience 5, seeds 42, 123,
+999, 7, 2024 and 31337. Best epochs were 42--54 (100 Hz) and 44--53 (50 Hz); no
+run hit the cap. For 50 Hz, history and target were anti-aliased and
+downsampled separately and forecasts were upsampled to 100 Hz for scoring.
+
+\begin{center}
+\begin{tabular}{lrrrr}
+\toprule
+Forecast & MAE & DTW-MAE & Template & Timing\\
+\midrule
+Gated, 100 Hz & 0.085932 & 0.068623 & 0.088289 & 109.46 ms\\
+Gated, 50 Hz & 0.086588 & 0.0691 & 0.08764 & 104.53 ms\\
+\sn & 0.122009 & 0.079885 & 0.064247 & 89.15 ms\\
+\bottomrule
+\end{tabular}
+\end{center}
+50 Hz costs about 0.0007 mV MAE, improves timing by about 4.9 ms and trained
+roughly 20\% faster, but discards content above 25 Hz. Both forecasts were much
+smoother than \sn, with worse beat shape and timing --- the weakness addressed
+next.
+
+\section{Improving waveform shape}
+\subsection{Variants}
+With \(b=\sn\), gate \(g(h)\) and correction \(c(h)\):
+\begin{align*}
+\widehat y_{\mathrm{gated}} &= \sigma(g(h))\odot b + c(h),\\
+\widehat y_{\mathrm{floor}} &= (0.5+0.5\,\sigma(g(h)))\odot b + c(h),\\
+\widehat y_{\mathrm{additive}} &= b + c(h).
+\end{align*}
+Each was trained at 100 Hz with six seeds and the same split and settings. Best
+epochs were 33--62 (minimum gate) and 58--71 (additive). The minimum gate
+guarantees a skip-path coefficient of at least 0.5, not a minimum final beat
+amplitude, because \(c(h)\) can cancel part of it.
+
+\subsection{Selection rule}
+Candidates: the ensembles, \sn, and blends with the gated ensemble at weights
+0.1--0.9. Rule, applied on the internal holdout: lowest template MAE with
+holdout MAE \(\le 0.0988-0.002 = 0.0968\) mV. Chosen: 90\% additive + 10\% gated
+(holdout MAE 0.096237 mV).
+
+\subsection{Results on development fold 9}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/metric_comparison.png}
+\caption{Fold-9 results; the dashed line is the 0.0988 mV target.}
+\label{fig:metrics}
+\end{figure}
+
+\begin{center}
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Forecast & MAE & DTW-MAE & Template & Timing\\
+\midrule
+\sn & 0.122009 & 0.079885 & 0.064247 & 89.15 ms\\
+Original gated & 0.085932 & 0.068623 & 0.088289 & 109.46 ms\\
+Minimum gate 0.5 & 0.089653 & 0.063047 & 0.074335 & 90.46 ms\\
+Additive, no gate & 0.100710 & 0.057705 & 0.063529 & 89.20 ms\\
+\textbf{Chosen blend} & \textbf{0.098096} & \textbf{0.057385} & \textbf{0.063231} & \textbf{89.19 ms}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Patient-cluster bootstrap, 95\% intervals (2,000 resamples, ensembles fixed),
+chosen minus gated: MAE $+0.01216$ mV [$+0.01116$, $+0.01311$], template
+$-0.02506$ mV [$-0.02683$, $-0.02314$], timing $-20.27$ ms [$-22.65$, $-18.04$].
+Versus \sn: MAE $-0.02391$ mV, template only $-0.00102$ mV, and timing $+0.04$ ms
+(interval includes zero). The blend is a better shape/MAE trade-off, not a large
+gain over \sn\ on shape.
+
+\subsection{What the forecasts look like}
+Figure~\ref{fig:example} shows ECG 5139 (median error of the original gated
+model). The gated forecast is nearly flat; the blend restores beat-like
+structure, but many beats are still mistimed, too small or inverted.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/two_lead_comparison.png}
+\caption{Grey: history; black: true future; dashed: forecast. The dotted line
+marks the 7 s forecast start.}
+\label{fig:example}
+\end{figure}
+
+\section{Negative result: learned timing warp}
+To re-time the repeated beats, a six-seed variant predicted one global shift
+(up to $\pm200$ ms) and rate change (up to $\pm8\%$) per record, then added a
+correction. Timing parameters started at identity; the correction network was
+randomly initialised. Fold-9 MAE was 0.105521 mV, template 0.065023 mV, timing
+89.89 ms --- worse than the blend. Best epochs were 13--27. On 400 holdout
+records from three seeds the learned shifts averaged about 0.2 samples and rate
+changes stayed below 1\%. The cause of the weaker result was not established.
+It was not added to the blend.
+
+\section{Limitations}
+\begin{itemize}
+\item Fold 9 is reused development data; component scores were known before
+selection. It is not an independent test.
+\item The holdout used for selection also drove early stopping.
+\item The 0.000704 mV margin below the target is small and may vanish on new
+patients.
+\item Intervals keep the ensembles fixed and exclude seed variability.
+\item Beat timing and amplitude errors remain; the blend needs 12 models.
+\item The earlier fold-10 test evaluated a different model, and no clinical
+validation was done.
+\end{itemize}
+
+\section{Next steps}
+Freeze the blend and evaluation rules, then test once on a genuinely new patient
+cohort, reporting all four metrics, lead consistency, subgroups and seed
+variability. Afterwards, timing-aware or probabilistic objectives can be tried.
+
+\section{Reproduce}
+Commands are in the pilot, full-data and shape-improvement reports:
+\begin{itemize}
+\item \texttt{reports/LONG\_HORIZON\_PILOT.md}
+\item \texttt{reports/full\_7s\_2p9s/REPORT.md}
+\item \texttt{reports/shape\_improvement/REPORT.md}
+\end{itemize}
+Example (full-data gated run):
+\begin{verbatim}
+uv run --locked python research/long_horizon_pilot.py --model gated \
+  --history 700 --horizon 290 --rates 100 50 --hidden 128 \
+  --seeds 42 123 999 7 2024 31337 --train-patients 0 \
+  --holdout-patients 0 --eval-patients 0 --epochs 100 --patience 5 \
+  --jobs 12 --threads 3 --save-checkpoints --save-predictions \
+  --output results/full_7s_2p9s.json
+\end{verbatim}
+Use \texttt{--model floor --gate-floor 0.5}, \texttt{--model additive} or
+\texttt{--model warp} for the variants, then
+\texttt{research/shape\_selection.py} for the blend.
+
+\clearpage
+\appendix
+\section{All 12 leads: three examples}
+Records at the 10th, 50th and 90th percentile of the original gated model's
+record MAE. Grey: history; black: true future; teal dashed: chosen blend. Each
+lead has its own vertical scale.
+
+\clearpage
+\begin{landscape}
+\begin{figure}[p]\centering
+\includegraphics[width=0.97\linewidth]{figures/all_leads_q10.png}
+\caption{ECG 19978 (lower-error example).}
+\end{figure}
+\end{landscape}
+\clearpage
+\begin{landscape}
+\begin{figure}[p]\centering
+\includegraphics[width=0.97\linewidth]{figures/all_leads_q50.png}
+\caption{ECG 5139 (median-error example).}
+\end{figure}
+\end{landscape}
+\clearpage
+\begin{landscape}
+\begin{figure}[p]\centering
+\includegraphics[width=0.97\linewidth]{figures/all_leads_q90.png}
+\caption{ECG 15125 (higher-error example).}
+\end{figure}
+\end{landscape}
+
+\end{document}
