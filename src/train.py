@@ -1,329 +1,183 @@
-"""One training loop, validation checkpoint selection, and exact-state resume."""
+"""Step 2: train one model with one seed.
 
+    python src/train.py --model gated --seed 42
+
+Trains with L1 loss on the train split and stops early when the validation error has
+not improved for ``training.patience`` epochs; the best epoch's weights are kept. Saves
+to ``experiments/<model>/seed<seed>/``:
+
+    model.pt            weights and model settings
+    history.csv         train and validation L1 per epoch
+    learning_curve.png  the same, as a plot (a growing gap means overfitting)
+"""
+
+from __future__ import annotations
+
+import argparse
 import copy
-import os
-import platform
-import random
 import time
-from importlib.metadata import version
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import torch
-from torch.nn import functional as F
+import yaml
+from matplotlib.figure import Figure
 
-from config import (
-    SCHEMA,
-    device_for,
-    digest,
-    file_hash,
-    read_json,
-    source_hashes,
-    study_dir,
-    write_json,
-)
-from data import ECGDataset, loader
-from models import build_model
-from preprocessing import feature_arrays, prepare_transforms
+from config import DEFAULT_CONFIG, Config, TrainingConfig, load_config
+from data import Split, load_split
+from models import MODEL_NAMES, build_model
 
 
-def seed_everything(seed, threads=4):
-    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
-    random.seed(seed)
-    np.random.seed(seed)
+def seed_everything(seed: int) -> torch.Generator:
     torch.manual_seed(seed)
-    torch.set_num_threads(threads)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
-    torch.backends.cudnn.benchmark = False
-    torch.backends.cudnn.deterministic = True
-    torch.use_deterministic_algorithms(True, warn_only=True)
+    return torch.Generator().manual_seed(seed)
 
 
-def rng_state(generator):
-    return {
-        "python": random.getstate(),
-        "numpy": np.random.get_state(),
-        "torch": torch.get_rng_state(),
-        "loader": generator.get_state(),
-        "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
-    }
+def pick_device(name: str) -> torch.device:
+    if name == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    return torch.device(name)
 
 
-def restore_rng(state, generator):
-    random.setstate(state["python"])
-    np.random.set_state(state["numpy"])
-    torch.set_rng_state(state["torch"].cpu())
-    generator.set_state(state["loader"].cpu())
-    if state["cuda"] is not None and torch.cuda.is_available():
-        torch.cuda.set_rng_state_all([s.cpu() for s in state["cuda"]])
-
-
-def save_checkpoint(path, state):
-    path = Path(path)
-    temporary = path.with_suffix(".tmp")
-    torch.save(state, temporary)
-    temporary.replace(path)
-
-
-def static_inputs(cfg, cache, feature_set, selection=None, include_test=False):
-    base = "expanded" if feature_set in ("mrmr", "permutation") else feature_set
-    arrays, names, details = feature_arrays(
-        cfg, cache, base, splits=("train", "val", "test") if include_test else ("train", "val")
+def to_tensors(split: Split) -> tuple[torch.Tensor, ...]:
+    return tuple(
+        torch.from_numpy(np.array(a, dtype=np.float32))
+        for a in (split.history, split.sn4, split.target)
     )
-    if selection is not None:
-        if selection["cohort"] != read_json(Path(cache) / "manifest.json")["cohort"]:
-            raise ValueError("Feature selection belongs to another cohort")
-        indices = [names.index(name) for name in selection["selected_features"]]
-        arrays = {split: a[:, indices] for split, a in arrays.items()}
-        names = selection["selected_features"]
-        details["selection"] = selection
-    elif feature_set in ("mrmr", "permutation"):
-        raise ValueError("Selected-feature runs require a provenance-checked selection")
-    return arrays, names, details
 
 
-def epoch(model, batches, device, std, optimizer=None, gradient_clip=1.0):
-    training = optimizer is not None
-    model.train(training)
-    records, total, count = [], 0.0, 0
-    scale = torch.as_tensor(std, dtype=torch.float32, device=device)
-    for batch in batches:
-        x, y, static = [batch[k].to(device) for k in ("x", "y", "static")]
-        with torch.set_grad_enabled(training):
-            prediction = model(x, static)
-            loss = F.mse_loss(prediction, y)
-            if not torch.isfinite(loss):
-                raise ValueError("Nonfinite loss")
-            if training:
-                optimizer.zero_grad(set_to_none=True)
-                loss.backward()
-                torch.nn.utils.clip_grad_norm_(model.parameters(), gradient_clip)
-                optimizer.step()
-        error = (prediction.detach() - y) * scale
-        records.extend(
-            zip(
-                batch["patient_id"].tolist(),
-                error.abs().mean((1, 2)).cpu().tolist(),
-                error.square().mean((1, 2)).cpu().tolist(),
-                strict=True,
-            )
+@torch.no_grad()
+def mean_l1(
+    model: torch.nn.Module,
+    tensors: tuple[torch.Tensor, ...],
+    device: torch.device,
+    batch_size: int = 512,
+) -> float:
+    model.eval()
+    history, sn4, target = tensors
+    total = 0.0
+    for start in range(0, len(history), batch_size):
+        batch = slice(start, start + batch_size)
+        pred = model(history[batch].to(device), sn4[batch].to(device))
+        total += torch.abs(pred - target[batch].to(device)).sum().item()
+    return total / target.numel()
+
+
+def fit(
+    model: torch.nn.Module,
+    train: Split,
+    val: Split,
+    settings: TrainingConfig,
+    seed: int,
+    log=print,
+) -> pd.DataFrame:
+    """Train ``model`` in place; it ends with the weights of the best validation epoch."""
+    generator = seed_everything(seed)
+    torch.set_num_threads(settings.threads)
+    device = pick_device(settings.device)
+    model.to(device)
+    optimizer = torch.optim.AdamW(
+        model.parameters(), lr=settings.lr, weight_decay=settings.weight_decay
+    )
+    train_t, val_t = to_tensors(train), to_tensors(val)
+    history, sn4, target = train_t
+
+    best_l1, best_state, epochs_without_gain, rows = np.inf, None, 0, []
+    for epoch in range(1, settings.epochs + 1):
+        start = time.perf_counter()
+        model.train()
+        order = torch.randperm(len(history), generator=generator)
+        losses = []
+        for i in range(0, len(order), settings.batch_size):
+            batch = order[i : i + settings.batch_size]
+            pred = model(history[batch].to(device), sn4[batch].to(device))
+            loss = torch.nn.functional.l1_loss(pred, target[batch].to(device))
+            optimizer.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+            optimizer.step()
+            losses.append(loss.item())
+
+        val_l1 = mean_l1(model, val_t, device)
+        rows.append({"epoch": epoch, "train_l1": float(np.mean(losses)), "val_l1": val_l1})
+        log(
+            f"epoch {epoch:3d}  train L1 {rows[-1]['train_l1']:.5f}  "
+            f"val L1 {val_l1:.5f}  ({time.perf_counter() - start:.0f} s)"
         )
-        total += loss.item() * len(x)
-        count += len(x)
-    if not count:
-        raise ValueError("Empty DataLoader")
-    frame = pd.DataFrame(records, columns=["patient", "mae", "mse"])
-    return {
-        "mse_normalized": total / count,
-        "mae_mV": float(frame.mae.mean()),
-        "rmse_mV": float(np.sqrt(frame.mse.mean())),
-        "patient_macro_mae_mV": float(frame.groupby("patient").mae.mean().mean()),
-    }
+        if val_l1 < best_l1 - 1e-6:
+            best_l1, best_state, epochs_without_gain = val_l1, copy.deepcopy(model.state_dict()), 0
+        else:
+            epochs_without_gain += 1
+            if epochs_without_gain >= settings.patience:
+                log(f"early stop: no validation gain for {settings.patience} epochs")
+                break
+
+    model.load_state_dict(best_state)
+    return pd.DataFrame(rows)
 
 
-def train_run(
-    cfg,
-    cache,
-    architecture,
-    preprocessing="P0",
-    feature_set="F0",
-    *,
-    name=None,
-    epochs=None,
-    lr=None,
-    hidden=None,
-    resume=False,
-    selection=None,
-    stop_after=None,
-):
-    cfg = copy.deepcopy(cfg)
-    if lr is not None:
-        cfg["training"]["lr"] = lr
-    if hidden is not None:
-        cfg["model"]["hidden"] = hidden
-    mode, tr = cfg["run_mode"], cfg["training"]
-    budget = epochs or (
-        tr["pilot_epochs"]
-        if mode == "pilot"
-        else (tr["full_epochs"] if mode == "full" else tr["epochs"])
+def run_dir(cfg: Config, model_name: str, seed: int) -> Path:
+    return cfg.experiments_dir / model_name / f"seed{seed}"
+
+
+def plot_learning_curve(history: pd.DataFrame, path: Path, title: str) -> None:
+    fig = Figure(figsize=(7, 4))
+    ax = fig.subplots()
+    ax.plot(history.epoch, history.train_l1, label="train")
+    ax.plot(history.epoch, history.val_l1, label="validation")
+    best = history.loc[history.val_l1.idxmin()]
+    ax.axvline(best.epoch, color="grey", linestyle=":", label=f"best epoch {int(best.epoch)}")
+    ax.set(xlabel="epoch", ylabel="L1 (mV)", title=title)
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(path, dpi=120)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--model", required=True, choices=MODEL_NAMES)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--epochs", type=int, help="override training.epochs")
+    parser.add_argument("--config", default=DEFAULT_CONFIG)
+    parser.add_argument("--overwrite", action="store_true", help="replace an existing run")
+    args = parser.parse_args()
+
+    cfg = load_config(args.config)
+    settings = cfg.training
+    if args.epochs is not None:
+        settings = TrainingConfig(**{**settings.__dict__, "epochs": args.epochs})
+    out = run_dir(cfg, args.model, args.seed)
+    if (out / "model.pt").exists() and not args.overwrite:
+        raise SystemExit(f"{out} already exists; use --overwrite or another --seed")
+    out.mkdir(parents=True, exist_ok=True)
+
+    train, val = (
+        load_split(cfg.data.prepared_dir, "train"),
+        load_split(cfg.data.prepared_dir, "val"),
     )
-    scaler = prepare_transforms(cache, cfg, preprocessing)
-    arrays, names, feature_info = static_inputs(cfg, cache, feature_set, selection)
-    manifest = read_json(Path(cache) / "manifest.json")
-    seed_everything(tr["seed"], tr["threads"])
-    device = device_for(cfg)
-    model = build_model(architecture, len(names), cfg["data"]["horizon"], **cfg["model"]).to(device)
-    parameters = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    name = (
-        name
-        or f"{architecture}_{preprocessing}_{feature_set}_lr{tr['lr']:g}_h{cfg['model']['hidden']}_e{budget}"
-    )
-    run = study_dir(cfg) / mode / "checkpoints" / name
-    run.mkdir(parents=True, exist_ok=True)
-    scientific = {
-        "schema": SCHEMA,
-        "cohort": manifest["cohort"],
-        "preprocessing": preprocessing,
-        "filter": cfg["preprocessing"] if preprocessing == "P1" else None,
-        "scaler_sha256": file_hash(Path(cache) / "scaler.json"),
-        "architecture": architecture,
-        "model": cfg["model"],
-        "features": names,
-        "feature_statistics": feature_info,
-        "budget": budget,
-        "training": {
-            k: tr[k] for k in ("seed", "lr", "batch_size", "weight_decay", "gradient_clip")
+    print(f"train {len(train)} records, val {len(val)} records")
+    model_settings = cfg.models[args.model]
+    model = build_model(args.model, model_settings, cfg.data.history, cfg.data.horizon)
+    print(f"{args.model}: {sum(p.numel() for p in model.parameters()):,} parameters")
+
+    history = fit(model, train, val, settings, args.seed)
+    torch.save(
+        {
+            "model": args.model,
+            "settings": model_settings,
+            "history": cfg.data.history,
+            "horizon": cfg.data.horizon,
+            "state_dict": {k: v.cpu() for k, v in model.state_dict().items()},
         },
-        "source": source_hashes(),
-        "versions": {p: version(p) for p in ("torch", "numpy", "scipy", "pandas", "wfdb")},
-        "synthetic": manifest["synthetic"],
-    }
-    signature = digest(scientific)
-    recorded = (run / "run.json").exists()
-    if recorded:
-        previous = read_json(run / "run.json")
-        if previous.get("schema") != SCHEMA:
-            raise ValueError("Legacy checkpoint: use the archived workflow")
-        if previous["signature"] != signature:
-            raise ValueError("Run configuration/source changed; create a distinct experiment ID")
-    if (run / "last.pt").exists() and not resume:
-        raise ValueError("Existing run; choose resume explicitly or a new experiment ID")
-    if resume and not (run / "last.pt").exists():
-        raise ValueError("No last checkpoint to resume")
-    generator = torch.Generator().manual_seed(tr["seed"])
-    batches = {
-        s: loader(ECGDataset(cache, cfg, s, preprocessing, arrays[s]), cfg, s == "train", generator)
-        for s in ("train", "val")
-    }
-    optimizer = torch.optim.AdamW(model.parameters(), lr=tr["lr"], weight_decay=tr["weight_decay"])
-    history, best, elapsed = [], (float("inf"), float("inf")), 0.0
-    if resume:
-        state = torch.load(run / "last.pt", map_location=device, weights_only=False)
-        if state.get("schema") != SCHEMA or state.get("signature") != signature:
-            raise ValueError(
-                "Checkpoint protocol is incompatible; use the archived workflow for legacy runs"
-            )
-        model.load_state_dict(state["model"])
-        optimizer.load_state_dict(state["optimizer"])
-        history, best, elapsed = state["history"], tuple(state["best"]), state["elapsed"]
-        restore_rng(state["rng"], generator)
-    record = {
-        "schema": SCHEMA,
-        "name": name,
-        "signature": signature,
-        "scientific": scientific,
-        "config": cfg,
-        "cache": str(Path(cache).resolve()),
-        "architecture": architecture,
-        "preprocessing": preprocessing,
-        "feature_set": feature_set,
-        "selected_features": names,
-        "selection": selection,
-        "parameters": parameters,
-        "epoch_budget": budget,
-        "smoke": mode == "pilot" or manifest["synthetic"],
-        "environment": {
-            "python": platform.python_version(),
-            "torch": torch.__version__,
-            "device": str(device),
-            "gpu": torch.cuda.get_device_name() if device.type == "cuda" else None,
-        },
-    }
-    if not recorded:
-        write_json(run / "run.json", record)
-        write_json(run / "cohort_manifest.json", manifest)
-        write_json(run / "scaler.json", scaler)
-    source_root = Path(__file__).parent
-    snapshot = study_dir(cfg) / "source" / digest(scientific["source"])[:16]
-    for relative, expected in scientific["source"].items():
-        target = snapshot / relative
-        if target.exists() and file_hash(target) != expected:
-            raise ValueError("Preserved source snapshot changed")
-        if not target.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes((source_root / relative).read_bytes())
+        out / "model.pt",
+    )
+    history.to_csv(out / "history.csv", index=False)
+    (out / "config.yaml").write_text(yaml.safe_dump(cfg.raw, sort_keys=False))
+    plot_learning_curve(history, out / "learning_curve.png", f"{args.model}, seed {args.seed}")
+    best = history.loc[history.val_l1.idxmin()]
+    print(f"best epoch {int(best.epoch)}: val L1 {best.val_l1:.5f}; saved to {out}")
 
-    def persist_progress(state):
-        number = state["epoch"]
-        pd.DataFrame(state["history"]).to_csv(run / "history.csv", index=False)
-        write_json(
-            run / "status.json",
-            {
-                "state": "completed" if number == budget else "training incomplete",
-                "epochs_completed": number,
-                "budget": budget,
-                "best_validation_mae_mV": state["best"][0],
-                "runtime_seconds": state["elapsed"],
-            },
-        )
 
-    if resume:
-        status = read_json(run / "status.json") if (run / "status.json").exists() else {}
-        if status.get("epochs_completed") != len(history):
-            save_checkpoint(run / "best.pt", state["best_checkpoint"])
-            if len(history) in (60, 120):
-                milestone = {
-                    k: state[k] for k in ("schema", "signature", "model", "epoch", "objective")
-                }
-                save_checkpoint(run / f"epoch_{len(history)}.pt", milestone)
-                save_checkpoint(run / f"best_through_{len(history)}.pt", state["best_checkpoint"])
-            persist_progress(state)
-        best_checkpoint = state["best_checkpoint"]
-    else:
-        best_checkpoint = None
-    started = time.perf_counter()
-    for number in range(len(history) + 1, budget + 1):
-        tick = time.perf_counter()
-        training = epoch(
-            model, batches["train"], device, scaler["std"], optimizer, tr["gradient_clip"]
-        )
-        validation = epoch(model, batches["val"], device, scaler["std"])
-        row = {
-            "epoch": number,
-            "seconds": time.perf_counter() - tick,
-            "lr": tr["lr"],
-            **{"train_" + k: v for k, v in training.items()},
-            **{"val_" + k: v for k, v in validation.items()},
-        }
-        history.append(row)
-        objective = (validation["patient_macro_mae_mV"], validation["rmse_mV"])
-        selected = {
-            "schema": SCHEMA,
-            "signature": signature,
-            "model": model.state_dict(),
-            "epoch": number,
-            "objective": objective,
-        }
-        if objective < best:
-            best = objective
-            best_checkpoint = {
-                **selected,
-                "model": {k: v.detach().cpu().clone() for k, v in selected["model"].items()},
-            }
-        state = {
-            **selected,
-            "optimizer": optimizer.state_dict(),
-            "scheduler": None,
-            "history": history,
-            "best": best,
-            "best_checkpoint": best_checkpoint,
-            "rng": rng_state(generator),
-            "elapsed": elapsed + time.perf_counter() - started,
-        }
-        save_checkpoint(run / "last.pt", state)
-        if best_checkpoint["epoch"] == number:
-            save_checkpoint(run / "best.pt", best_checkpoint)
-        if number in (60, 120):
-            save_checkpoint(run / f"epoch_{number}.pt", selected)
-            save_checkpoint(run / f"best_through_{number}.pt", best_checkpoint)
-        persist_progress(state)
-        print(
-            f"{name}: epoch {number}/{budget}; validation patient MAE {objective[0]:.6f} mV",
-            flush=True,
-        )
-        if stop_after is not None and number >= stop_after:
-            break
-    return run
-    
+if __name__ == "__main__":
+    main()

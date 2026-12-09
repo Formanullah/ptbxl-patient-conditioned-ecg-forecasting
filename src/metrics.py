@@ -1,192 +1,116 @@
-<<<<<<< HEAD
-"""Pure physical-unit metrics and paired patient-bootstrap estimates."""
-=======
-"""Physical-mV errors and paired uncertainty with equal patient weighting."""
->>>>>>> origin/work/manual-src-workflow
+"""Forecast quality, one row per record; ``summarize`` averages per patient first.
+
+    mae             pointwise voltage error (mV)
+    dtw_mae         error after a +-100 ms time alignment (mV)
+    template_mae    error of the median beat shape (mV)
+    beat_timing_ms  distance between predicted and true R peaks (ms, capped at 300)
+
+All are lower-is-better. MAE is an error in millivolts, not an accuracy percentage.
+Beats are detected on lead II of [true history | segment], keeping only beats inside the
+forecast window. A forecast without detectable beats gets a flat template.
+"""
+
+from __future__ import annotations
+
+from multiprocessing import Pool
 
 import numpy as np
 import pandas as pd
+from numba import njit
 
-<<<<<<< HEAD
-from config import CLASSES
+from baselines import FS, r_peaks
 
-def metric_summary(pred, true, patients):
-    if pred.shape != true.shape or pred.ndim != 3 or pred.shape[1] != 12:
-        raise ValueError("Expected matching N x 12 x horizon arrays")
-    if not np.isfinite(pred).all() or not np.isfinite(true).all():
-        raise ValueError("Nonfinite predictions or targets")
-    pred, true = pred.astype(np.float64), true.astype(np.float64)
-    error = pred - true
-    mse = float(np.mean(error**2))
-    ss = float(np.sum((true - true.mean()) ** 2))
-    p, t = [a.transpose(1, 0, 2).reshape(12, -1) for a in (pred, true)]
-    p, t = p - p.mean(1, keepdims=True), t - t.mean(1, keepdims=True)
-    denom = np.linalg.norm(p, axis=1) * np.linalg.norm(t, axis=1)
-    corr = np.divide((p * t).sum(1), denom, out=np.full(12, np.nan), where=denom > 1e-12)
-    per_record = np.mean(np.abs(error), axis=(1, 2))
-    patient_mae = (
-        pd.DataFrame({"patient": patients, "mae": per_record}).groupby("patient").mae.mean()
-    )
-    return {
-        "mse": mse,
-        "mae": float(per_record.mean()),
-        "rmse": float(np.sqrt(mse)),
-        "r2": float(1 - np.sum(error**2) / ss) if ss > 1e-12 else None,
-        "pearson_mean": float(np.nanmean(corr)) if np.isfinite(corr).any() else None,
-        "pearson_by_lead": [float(v) if np.isfinite(v) else None for v in corr],
-        "undefined_pearson_leads": int((~np.isfinite(corr)).sum()),
-        "mae_by_lead": np.abs(error).mean(axis=(0, 2)).tolist(),
-        "rmse_by_lead": np.sqrt((error**2).mean(axis=(0, 2))).tolist(),
-        "patient_macro_mae": float(patient_mae.mean()),
-        "n_records": len(true),
-        "n_patients": len(patient_mae),
+PRE, POST = 25, 45  # median-beat window around R (samples)
+PR_OFFSET = -8  # PR level used as the template baseline (samples before R)
+DTW_BAND = 10  # Sakoe-Chiba half-width (samples = 100 ms)
+TIMING_CAP = 30  # samples = 300 ms
+METRICS = ("mae", "dtw_mae", "template_mae", "beat_timing_ms")
+
+
+@njit(cache=True)
+def _dtw(a: np.ndarray, b: np.ndarray, band: int) -> float:
+    n = len(a)
+    prev = np.full(n + 1, np.inf)
+    prev[0] = 0.0
+    for i in range(1, n + 1):
+        cur = np.full(n + 1, np.inf)
+        for j in range(max(1, i - band), min(n, i + band) + 1):
+            cur[j] = abs(a[i - 1] - b[j - 1]) + min(prev[j], cur[j - 1], prev[j - 1])
+        prev = cur
+    return prev[n] / n
+
+
+def dtw_mae(y: np.ndarray, yhat: np.ndarray, band: int = DTW_BAND) -> float:
+    """Banded DTW with absolute cost, divided by length, averaged over leads."""
+    y, yhat = y.astype(np.float64), yhat.astype(np.float64)
+    return float(np.mean([_dtw(y[:, j], yhat[:, j], band) for j in range(y.shape[1])]))
+
+
+def detect_beats(history: np.ndarray, segment: np.ndarray) -> np.ndarray:
+    """R peaks inside ``segment``, detected with the history as lead-in."""
+    if np.ptp(segment[:, 1]) < 1e-6:
+        return np.array([], dtype=int)
+    peaks = r_peaks(np.concatenate([history[:, 1], segment[:, 1]])) - len(history)
+    return peaks[peaks >= 0]
+
+
+def median_beat(segment: np.ndarray, peaks: np.ndarray) -> np.ndarray | None:
+    """Median beat (PRE + POST, 12) relative to the PR level, or None without a full beat."""
+    peaks = peaks[(peaks >= PRE) & (peaks + POST <= len(segment))]
+    if len(peaks) == 0:
+        return None
+    beat = np.median(np.stack([segment[p - PRE : p + POST] for p in peaks]), axis=0)
+    return beat - beat[PRE + PR_OFFSET]
+
+
+def beat_timing_ms(predicted: np.ndarray, true: np.ndarray, cap: int = TIMING_CAP) -> float:
+    """Symmetric mean distance from each beat to the nearest beat of the other sequence."""
+    if len(predicted) == 0 and len(true) == 0:
+        return 0.0
+    if len(predicted) == 0 or len(true) == 0:
+        return cap * 1000 / FS
+    d = np.abs(true[:, None] - predicted[None, :])
+    both = (np.minimum(d.min(1), cap).mean() + np.minimum(d.min(0), cap).mean()) / 2
+    return float(both * 1000 / FS)
+
+
+def record_metrics(args: tuple[np.ndarray, np.ndarray, np.ndarray, bool]) -> dict[str, float]:
+    """All metrics for one record: ``(history, y, yhat, with_dtw)``."""
+    history, y, yhat, with_dtw = args
+    true_peaks, pred_peaks = detect_beats(history, y), detect_beats(history, yhat)
+    row = {
+        "mae": float(np.abs(yhat - y).mean()),
+        "dtw_mae": dtw_mae(y, yhat) if with_dtw else np.nan,
+        "template_mae": np.nan,
+        "beat_timing_ms": beat_timing_ms(pred_peaks, true_peaks),
     }
+    true_beat = median_beat(y, true_peaks)
+    if true_beat is not None:
+        pred_beat = median_beat(yhat, pred_peaks)
+        if pred_beat is None:
+            pred_beat = np.zeros_like(true_beat)
+        row["template_mae"] = float(np.abs(pred_beat - true_beat).mean())
+    return row
 
 
-def subgroup_metrics(pred, true, metadata):
-    age = pd.to_numeric(metadata.age, errors="coerce")
-    age_group = pd.cut(
-        age,
-        [-np.inf, 40, 60, 80, np.inf],
-        right=False,
-        labels=["under_40", "40_59", "60_79", "80_plus"],
-    ).astype(object)
-    age_group = age_group.fillna("unknown")
-    sex_group = metadata.sex.map({0: "male", 1: "female"}).fillna("unknown")
-    groups = [
-        ("age", label, age_group.eq(label).to_numpy())
-        for label in ["under_40", "40_59", "60_79", "80_plus", "unknown"]
-    ]
-    groups += [
-        ("sex", label, sex_group.eq(label).to_numpy()) for label in ["male", "female", "unknown"]
-    ]
-    groups += [("diagnosis", label, metadata[label].eq(1).to_numpy()) for label in CLASSES]
-    groups += [
-        ("history", label, metadata.history_available.eq(value).to_numpy())
-        for label, value in [("available", 1), ("missing", 0)]
-    ]
-    error = pred.astype(np.float64) - true.astype(np.float64)
-    rows = []
-    for kind, label, mask in groups:
-        rows.append(
-            {
-                "category": kind,
-                "group": label,
-                "records": int(mask.sum()),
-                "patients": int(metadata.loc[mask, "patient_id"].nunique()),
-                "mae_mV": float(np.abs(error[mask]).mean()) if mask.any() else None,
-                "rmse_mV": float(np.sqrt(np.mean(error[mask] ** 2))) if mask.any() else None,
-            }
-        )
-    return pd.DataFrame(rows)
+def evaluate(
+    history: np.ndarray,
+    y: np.ndarray,
+    yhat: np.ndarray,
+    with_dtw: bool = True,
+    workers: int = 1,
+) -> pd.DataFrame:
+    """Per-record metrics for forecasts ``yhat`` of the true futures ``y``."""
+    jobs = [(np.asarray(history[i]), np.asarray(y[i]), yhat[i], with_dtw) for i in range(len(y))]
+    if workers > 1:
+        with Pool(workers) as pool:
+            rows = pool.map(record_metrics, jobs, chunksize=16)
+    else:
+        rows = [record_metrics(job) for job in jobs]
+    return pd.DataFrame(rows, columns=list(METRICS))
 
 
-def physical_arrays(array, manifest, layout="channels_first"):
-    if layout == "time_first":
-        array = array.transpose(0, 2, 1)
-    scale, center = [
-        np.asarray(manifest[k], dtype=np.float32)[None, :, None] for k in ("std_mV", "mean_mV")
-    ]
-    return array * scale + center
-
-
-def bootstrap_pair(a, b, samples=1000, seed=42):
-    """Paired patient-macro MAE delta B minus A; negative favors B."""
-    if set(a.ecg_id) != set(b.ecg_id):
-        raise ValueError("Cannot pair different held-out record sets")
-    joined = a[["ecg_id", "patient_id", "mae_mV"]].merge(
-        b[["ecg_id", "patient_id", "mae_mV"]],
-        on="ecg_id",
-        suffixes=("_a", "_b"),
-        validate="one_to_one",
-    )
-    if not joined.patient_id_a.equals(joined.patient_id_b):
-        raise ValueError("Patient assignments differ between runs")
-    joined["delta"] = joined.mae_mV_b - joined.mae_mV_a
-    delta = joined.groupby("patient_id_a").delta.mean().to_numpy()
-    rng = np.random.default_rng(seed)
-    boots = np.empty(samples)
-    for i in range(samples):
-        boots[i] = rng.choice(delta, size=len(delta), replace=True).mean()
-    return {
-        "delta_patient_macro_mae_mV": float(delta.mean()),
-        "ci95_low": float(np.quantile(boots, 0.025)),
-        "ci95_high": float(np.quantile(boots, 0.975)),
-        "patients": len(delta),
-        "bootstrap_samples": samples,
-=======
-from config import LEADS
-
-
-def metric_summary(prediction, target, patients):
-    p, y = np.asarray(prediction, dtype=np.float64), np.asarray(target, dtype=np.float64)
-    if p.shape != y.shape or p.ndim != 3 or p.shape[-1] != 12 or not len(p):
-        raise ValueError("Expected nonempty matching [record,time,12] arrays")
-    if len(patients) != len(p) or not np.isfinite(p).all() or not np.isfinite(y).all():
-        raise ValueError("Invalid patient count or nonfinite metric inputs")
-    error = p - y
-    per_record = pd.DataFrame(
-        {
-            "patient_id": patients,
-            "mae_mV": np.abs(error).mean(axis=(1, 2)),
-            "mse_mV2": np.square(error).mean(axis=(1, 2)),
-        }
-    )
-    mse = float(np.square(error).mean())
-    centered_p, centered_y = p - p.mean(axis=(0, 1)), y - y.mean(axis=(0, 1))
-    denominator = np.sqrt(
-        np.square(centered_p).sum(axis=(0, 1)) * np.square(centered_y).sum(axis=(0, 1))
-    )
-    correlation = np.divide(
-        (centered_p * centered_y).sum(axis=(0, 1)),
-        denominator,
-        out=np.full(12, np.nan),
-        where=denominator > 1e-12,
-    )
-    ss = float(np.square(y - y.mean()).sum())
-    by_lead = pd.DataFrame(
-        {
-            "lead": LEADS,
-            "mae_mV": np.abs(error).mean(axis=(0, 1)),
-            "rmse_mV": np.sqrt(np.square(error).mean(axis=(0, 1))),
-            "pearson": correlation,
-        }
-    )
-    summary = {
-        "mae_mV": float(per_record.mae_mV.mean()),
-        "mse_mV2": mse,
-        "rmse_mV": float(np.sqrt(mse)),
-        "patient_macro_mae_mV": float(per_record.groupby("patient_id").mae_mV.mean().mean()),
-        "r2": float(1 - np.square(error).sum() / ss) if ss > 1e-12 else None,
-        "pearson_mean": float(np.nanmean(correlation)) if np.isfinite(correlation).any() else None,
-        "records": len(p),
-        "patients": int(per_record.patient_id.nunique()),
-    }
-    return summary, by_lead, per_record
-
-
-def bootstrap_pair(first, second, samples=1000, seed=42):
-    if set(first.ecg_id) != set(second.ecg_id):
-        raise ValueError("Cannot compare different held-out record sets")
-    joined = first[["ecg_id", "patient_id", "mae_mV"]].merge(
-        second[["ecg_id", "patient_id", "mae_mV"]],
-        on=["ecg_id", "patient_id"],
-        validate="one_to_one",
-        suffixes=("_a", "_b"),
-    )
-    if len(joined) != len(first):
-        raise ValueError("Patient IDs differ between comparisons")
-    joined["difference"] = joined.mae_mV_b - joined.mae_mV_a
-    delta = joined.groupby("patient_id").difference.mean().to_numpy()
-    rng = np.random.default_rng(seed)
-    boot = [rng.choice(delta, size=len(delta), replace=True).mean() for _ in range(samples)]
-    low, high = np.quantile(boot, [0.025, 0.975])
-    return {
-        "difference_B_minus_A_mV": float(delta.mean()),
-        "ci95_low": float(low),
-        "ci95_high": float(high),
-        "patients": len(delta),
-        "bootstrap_samples": samples,
-        "conclusion": "helped" if high < 0 else ("did not help" if low > 0 else "inconclusive"),
->>>>>>> origin/work/manual-src-workflow
-    }
+def summarize(per_record: pd.DataFrame, patient_id: pd.Series) -> dict[str, float]:
+    """Patient-macro mean: average each patient's records, then average the patients."""
+    per_patient = per_record.groupby(patient_id.to_numpy()).mean()
+    return {m: float(per_patient[m].mean()) for m in METRICS if per_patient[m].notna().any()}
