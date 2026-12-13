@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 from numba import njit
 
-from baselines import FS, r_peaks
+from src.baselines import FS, r_peaks
 
 PRE, POST = 25, 45  # median-beat window around R (samples)
 PR_OFFSET = -8  # PR level used as the template baseline (samples before R)

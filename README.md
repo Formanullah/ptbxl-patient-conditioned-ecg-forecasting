@@ -1,33 +1,40 @@
-# ECG forecasting on PTB-XL
+# Group B PTB-XL ECG forecasting
 
 Observe the first **7 seconds** of a 12-lead ECG and forecast the next **2.9 seconds**
 (PTB-XL v1.0.3, 100 Hz). The last 0.1 s of every record is a conversion artefact and is
 removed.
 
-Every step is one command you run yourself; nothing runs automatically.
+Run each pipeline step from the repository root.
 
 ## Project layout
 
-```text
-src/
-  download_ptbxl.py    download PTB-XL and verify checksums
-  preprocessing.py     step 1: build train/val (and test) arrays
-  train.py             step 2: train one model with one seed
-  evaluate.py          step 3: score a model and update the comparison table
-  visualize.py         step 4: plot all 12 leads of forecasts
-  memorization.py      step 5: check memorization vs generalization
-  config.py            reads configs/training.yaml
-  data.py              PTB-XL reading, defect rules, patient splits, prepared arrays
-  baselines.py         flat and sn4 forecasts (no training)
-  metrics.py           MAE, DTW-MAE, template MAE, beat timing
-  predict.py           loads trained runs, averages seeds, builds the blend
-  models/              cnn_lstm.py (CNN-LSTM, gated, additive), transformer.py
-configs/training.yaml  all settings
-tests/                 automatic checks on synthetic data
-```
+    group_b_ptb_excel_ecg_his_project/
+    ├── .github/workflows/ci.yml
+    ├── src/
+    │   ├── ecg_loader.py       # PTB-XL reading, quality rules and saved splits
+    │   ├── preprocessing.py   # history and target windows, plus the sn4 baseline
+    │   ├── forecaster.py       # checkpoint loading, seed averages and the 90/10 blend
+    │   ├── models/            # CNN-LSTM, gated, additive and Transformer
+    │   ├── train.py
+    │   ├── evaluate.py
+    │   ├── visualize.py
+    │   └── ...
+    ├── tests/
+    ├── notebooks/             # full/custom experiment and weekly blend walkthrough
+    ├── configs/base.yaml
+    ├── data/                  # raw/PTB-XL and preprocessed/<split>
+    ├── experiments/           # checkpoints and learning curves
+    ├── outputs/               # metrics and 12-lead plots
+    ├── reports/
+    ├── pyproject.toml
+    └── requirements.txt
 
-Generated folders (not in Git): `PTB-XL/` (dataset), `data/` (prepared arrays),
-`experiments/` (trained models), `outputs/` (scores and figures).
+Git ignores the data, experiments and outputs directories. The existing
+`python src/<step>.py` commands still launch the same steps.
+
+The weekly blend walkthrough documents the original research run. Its research
+scripts and original model architecture are on `features_branch`. The current
+training and evaluation commands below use the simplified pipeline in this checkout.
 
 ## Setup
 
@@ -38,29 +45,46 @@ python -m venv .venv
 # Windows PowerShell: .\.venv\Scripts\Activate.ps1
 # Linux / macOS:      source .venv/bin/activate
 pip install torch --index-url https://download.pytorch.org/whl/cpu   # optional: CPU-only torch
-pip install -r requirements.txt
-python src/download_ptbxl.py --root PTB-XL                           # about 550 MB
+python -m pip install -e .
+python -m src.download_ptbxl                                      # about 550 MB
 ```
+
+## Run in a notebook
+
+Open [run_small_experiment.ipynb](notebooks/run_small_experiment.ipynb) with the project's
+`.venv` Python kernel. Set `DATA_MODE = "full"` to use all eligible patients with
+`configs/base.yaml`, or choose `"custom"` for the limits in `configs/small.yaml` and
+your own overrides. Run one cell at a time to prepare the data, train each model, compare the
+forecasts, plot all 12 leads on the same ECGs for each forecast, and check memorization.
+The optional final step scores fold 10.
+Each run saves prepared data, checkpoints and outputs under its own run name.
 
 ## Run step by step
 
 ### 1. Prepare the data
 
 ```sh
-python src/preprocessing.py
+python -m src.preprocessing
 ```
 
-Reads PTB-XL, removes defective records (signal dropout, clipping, inconsistent limb
-leads) and writes `data/train` (folds 1–8) and `data/val` (fold 9). Patients never appear
-in two splits. It also computes `sn4` for each record. About one minute.
+Preparation reads `data/raw/PTB-XL`, removes records with dropout, clipping or
+inconsistent limb leads, and computes `sn4` from the observed history. It writes
+`history.npy`, `target.npy`, `sn4.npy` and `meta.csv` under
+`data/preprocessed/train` (folds 1–8) and `data/preprocessed/val` (fold 9).
+Patients stay within their assigned split.
+
+An existing root-level `PTB-XL/` download is detected automatically when the new
+raw path is absent. Previously prepared `data/train` and `data/val` can still be
+read before the first preparation under `data/preprocessed/`. You can also set
+`data.root` and `data.prepared_dir` explicitly in the configuration.
 
 ### 2. Train
 
 ```sh
-python src/train.py --model cnn_lstm
-python src/train.py --model transformer
-python src/train.py --model gated
-python src/train.py --model additive
+python -m src.train --model cnn_lstm
+python -m src.train --model transformer
+python -m src.train --model gated
+python -m src.train --model additive
 ```
 
 Each run trains on the train split and stops early when the validation error stops
@@ -70,19 +94,19 @@ improving. Results go to `experiments/<model>/seed42/`: `model.pt`, `history.csv
 Train more seeds for a more reliable result; evaluation averages all seeds of a model:
 
 ```sh
-python src/train.py --model gated --seed 123
+python -m src.train --model gated --seed 123
 ```
 
 ### 3. Evaluate
 
 ```sh
-python src/evaluate.py --model sn4        # baselines need no training
-python src/evaluate.py --model flat
-python src/evaluate.py --model cnn_lstm
-python src/evaluate.py --model transformer
-python src/evaluate.py --model gated
-python src/evaluate.py --model additive
-python src/evaluate.py --model blend      # latest model
+python -m src.evaluate --model sn4        # baselines need no training
+python -m src.evaluate --model flat
+python -m src.evaluate --model cnn_lstm
+python -m src.evaluate --model transformer
+python -m src.evaluate --model gated
+python -m src.evaluate --model additive
+python -m src.evaluate --model blend      # latest model
 ```
 
 Each prints its scores and the table of every model scored so far
@@ -91,8 +115,8 @@ Each prints its scores and the table of every model scored so far
 ### 4. Plot forecasts
 
 ```sh
-python src/visualize.py --model blend --with-sn4
-python src/visualize.py --model gated --ecg-ids 5139
+python -m src.visualize --model blend --with-sn4
+python -m src.visualize --model gated --ecg-ids 5139
 ```
 
 Without `--ecg-ids`, it plots a good, a typical and a poor record (10th, 50th and 90th
@@ -101,7 +125,7 @@ percentile of the model's error). Figures go to `outputs/val/<model>/`.
 ### 5. Check memorization
 
 ```sh
-python src/memorization.py --model gated
+python -m src.memorization --model gated
 ```
 
 See [Is the model memorizing?](#is-the-model-memorizing) below.
@@ -111,16 +135,16 @@ See [Is the model memorizing?](#is-the-model-memorizing) below.
 Fold 10 is held back. Use it only after all choices are fixed:
 
 ```sh
-python src/preprocessing.py --include-test
-python src/evaluate.py --model blend --split test --allow-test
+python -m src.preprocessing --include-test
+python -m src.evaluate --model blend --split test --allow-test
 ```
 
 ### Quick first run
 
 To try the whole workflow in minutes, set `max_patients` to e.g. `train: 1000` and
-`val: 300` and `epochs` to `5` in `configs/training.yaml`, then use
-`python src/preprocessing.py --overwrite`. Before the real run, set them back to `null`
-and `100` and delete the `data/`, `experiments/` and `outputs/` folders.
+`val: 300` and `epochs` to `5` in `configs/base.yaml`, then use
+`python -m src.preprocessing --overwrite`. Before the real run, set them back to `null`
+and `100`, then use separate prepared, experiment and output paths for the full run.
 
 ## The models
 
@@ -135,7 +159,7 @@ and `100` and delete the `data/`, `experiments/` and `outputs/` folders.
 | `blend` | Latest model: `0.9 × additive + 0.1 × gated` (averaged trained models) |
 
 `sn4` uses only the observed history, so feeding it to a model is not a look at the
-future. The blend weights are under `blend` in `configs/training.yaml`.
+future. The blend weights are under `blend` in `configs/base.yaml`.
 
 ## Metrics
 
@@ -174,7 +198,7 @@ printed at the end. Its thresholds are a rough guide, not a statistical test.
 
 ## Configuration
 
-All settings are in `configs/training.yaml`; to keep several versions, copy it and pass
+All settings are in `configs/base.yaml`; to keep several versions, copy it and pass
 `--config <file>` to every command.
 
 - `data.max_patients`: limit patients per split (`null` = all).
@@ -199,7 +223,7 @@ ruff check .         # style and error checks
 
 Code style: PEP 8 enforced by `ruff` (line length 100), type hints on functions, a
 docstring for every module and public function, one script per step, and settings only
-in `configs/training.yaml`.
+in `configs/base.yaml`.
 
 The full Phase 0–19 study, its reports and presentations are on `features_branch`.
 The earlier pipeline and documents remain in the Git history of `main`.

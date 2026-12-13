@@ -1,0 +1,55 @@
+# Main settings. Every command reads this file; pass --config to use another copy.
+
+data:
+  root: data/raw/PTB-XL       # existing downloads in PTB-XL/ are detected by the loader
+  prepared_dir: data/preprocessed
+  history: 700                # observed samples at 100 Hz (7.0 s)
+  horizon: 290                # forecast samples (2.9 s); the last 10 samples are trimmed
+  train_folds: [1, 2, 3, 4, 5, 6, 7, 8]
+  val_folds: [9]
+  test_folds: [10]            # only prepared with --include-test
+  max_patients:               # null = all patients; small numbers give a quick run
+    train: 100
+    val: 30
+    test: 30
+  subset_seed: 42
+  workers: 1                  # processes for reading files and computing sn4
+
+training:
+  epochs: 5
+  patience: 10                 # stop after this many epochs without validation improvement
+  batch_size: 8
+  lr: 0.001
+  weight_decay: 0.0001
+  threads: 2                 # CPU threads for PyTorch
+  device: cpu                # auto, cpu or cuda
+
+models:
+  cnn_lstm:
+    width: 64
+    hidden: 128
+    layers: 2
+  transformer:
+    token: 10                 # samples per token (100 ms)
+    d_model: 128
+    heads: 8
+    enc_layers: 3
+    dec_layers: 2
+    ff: 512
+    dropout: 0.1
+  gated:                      # forecast = sigmoid(gate) * sn4 + correction
+    width: 64
+    hidden: 128
+    layers: 2
+  additive:                   # forecast = sn4 + correction
+    width: 64
+    hidden: 128
+    layers: 2
+
+blend:                        # latest model: weighted average of two trained ensembles
+  additive: 0.9
+  gated: 0.1
+
+paths:
+  experiments: experiments/small    # checkpoints and learning curves
+  outputs: outputs/small            # metrics, predictions and figures

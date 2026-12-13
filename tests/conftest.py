@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from data import Split, save_split
+from src.ecg_loader import Split, save_split
 
 HISTORY, HORIZON = 700, 290
 
@@ -47,7 +47,7 @@ def make_split(n: int, seed: int, first_patient: int) -> Split:
 @pytest.fixture
 def tiny_project(tmp_path: Path) -> Path:
     """Config and prepared train/val splits small enough to train in seconds."""
-    raw = yaml.safe_load(Path("configs/training.yaml").read_text())
+    raw = yaml.safe_load(Path("configs/base.yaml").read_text())
     raw["data"]["prepared_dir"] = str(tmp_path / "data")
     raw["data"]["workers"] = 1
     raw["training"].update(epochs=2, patience=1, batch_size=8, threads=1, device="cpu")

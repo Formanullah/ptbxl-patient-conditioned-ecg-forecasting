@@ -1,7 +1,7 @@
 """Step 1: read PTB-XL and write prepared arrays for each split.
 
-    python src/preprocessing.py                 # train and val
-    python src/preprocessing.py --include-test  # also the held-out test fold
+    python -m src.preprocessing                 # train and val
+    python -m src.preprocessing --include-test  # also the held-out test fold
 
 Records with signal defects are removed, the last 10 samples are trimmed, and every
 split holds whole patients (official PTB-XL folds), so no patient appears in two splits.
@@ -11,15 +11,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import time
 from functools import partial
 from multiprocessing import Pool
+from pathlib import Path
 
 import numpy as np
 
-import baselines
-import data
-from config import DEFAULT_CONFIG, Config, load_config
+# Support running this file directly from the checkout.
+if __package__ is None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src import baselines
+from src import ecg_loader as data
+from src.config import DEFAULT_CONFIG, Config, load_config
 
 
 def prepare_split(cfg: Config, name: str) -> dict[str, int]:
@@ -62,7 +68,6 @@ def main() -> None:
         start = time.perf_counter()
         summary[name] = prepare_split(cfg, name)
         print(f"{name}: {summary[name]} in {time.perf_counter() - start:.0f} s")
-
     if summary:
         info = cfg.data.prepared_dir / "summary.json"
         previous = json.loads(info.read_text()) if info.exists() else {}

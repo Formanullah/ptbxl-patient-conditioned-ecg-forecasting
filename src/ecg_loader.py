@@ -1,6 +1,6 @@
 """Read PTB-XL, remove defective records, split by patient and load prepared arrays.
 
-Prepared arrays per split (``data/<split>/``):
+Prepared arrays per split (``data/preprocessed/<split>/``):
 
     history.npy  (n, history, 12)  observed signal, mV
     target.npy   (n, horizon, 12)  true future, mV
@@ -128,12 +128,18 @@ def save_split(directory: Path, split: Split) -> None:
 
 
 def load_split(prepared_dir: Path, name: str) -> Split:
-    """Load a split written by ``python src/preprocessing.py``."""
+    """Load a split written by ``python -m src.preprocessing``."""
     directory = Path(prepared_dir) / name
+    if (
+        Path(prepared_dir) == Path("data/preprocessed")
+        and not Path(prepared_dir).exists()
+        and (Path("data") / name / "meta.csv").exists()
+    ):
+        directory = Path("data") / name
     if not (directory / "meta.csv").exists():
         hint = " --include-test" if name == "test" else ""
         raise FileNotFoundError(
-            f"{directory} not found; run `python src/preprocessing.py{hint}` first"
+            f"{directory} not found; run `python -m src.preprocessing{hint}` first"
         )
     arrays = {
         n: np.load(directory / f"{n}.npy", mmap_mode="r") for n in ("history", "target", "sn4")

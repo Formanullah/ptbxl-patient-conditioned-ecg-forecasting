@@ -1,7 +1,6 @@
 import numpy as np
 
-import baselines
-import metrics
+from src import baselines, metrics
 from tests.conftest import HISTORY, HORIZON, synthetic_records
 
 

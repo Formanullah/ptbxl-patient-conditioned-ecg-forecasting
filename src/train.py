@@ -1,6 +1,6 @@
 """Step 2: train one model with one seed.
 
-    python src/train.py --model gated --seed 42
+    python -m src.train --model gated --seed 42
 
 Trains with L1 loss on the train split and stops early when the validation error has
 not improved for ``training.patience`` epochs; the best epoch's weights are kept. Saves
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import sys
 import time
 from pathlib import Path
 
@@ -24,9 +25,13 @@ import torch
 import yaml
 from matplotlib.figure import Figure
 
-from config import DEFAULT_CONFIG, Config, TrainingConfig, load_config
-from data import Split, load_split
-from models import MODEL_NAMES, build_model
+# Support running this file directly from the checkout.
+if __package__ is None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src.config import DEFAULT_CONFIG, Config, TrainingConfig, load_config
+from src.ecg_loader import Split, load_split
+from src.models import MODEL_NAMES, build_model
 
 
 def seed_everything(seed: int) -> torch.Generator:

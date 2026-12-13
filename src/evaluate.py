@@ -1,9 +1,9 @@
 """Step 3: score a model (or baseline) and add it to the comparison table.
 
-    python src/evaluate.py --model gated
-    python src/evaluate.py --model blend          # latest model
-    python src/evaluate.py --model sn4            # baseline, no training
-    python src/evaluate.py --model gated --split test --allow-test   # once, at the end
+    python -m src.evaluate --model gated
+    python -m src.evaluate --model blend          # latest model
+    python -m src.evaluate --model sn4            # baseline, no training
+    python -m src.evaluate --model gated --split test --allow-test   # once, at the end
 
 Writes ``outputs/<split>/<model>/per_record.csv`` and ``summary.json`` and refreshes
 ``outputs/<split>/comparison.csv`` with every model scored on that split so far.
@@ -13,15 +13,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-import metrics
-from config import DEFAULT_CONFIG, Config, load_config
-from data import Split, load_split
-from predict import FORECASTS, forecast
+# Support running this file directly from the checkout.
+if __package__ is None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src import metrics
+from src.config import DEFAULT_CONFIG, Config, load_config
+from src.ecg_loader import Split, load_split
+from src.forecaster import FORECASTS, forecast
 
 
 def sample(split: Split, max_records: int | None, seed: int = 0) -> Split:

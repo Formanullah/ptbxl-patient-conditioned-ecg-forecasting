@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from models import MODEL_NAMES, SN4CNNLSTM, build_model
+from src.models import MODEL_NAMES, SN4CNNLSTM, build_model
 
 HISTORY, HORIZON = 700, 290
 SMALL = {

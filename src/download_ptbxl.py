@@ -1,13 +1,13 @@
 """Download and verify the PTB-XL v1.0.3 files needed for 100 Hz work.
 
-Standard library only, so it runs unchanged on Windows, Linux and macOS without
-admin rights. Files are fetched from the public PhysioNet S3 mirror (falling back
+Runs on Windows, Linux and macOS without admin rights. Files are fetched from the
+public PhysioNet S3 mirror (falling back
 to physionet.org), verified against the official SHA256SUMS.txt, and skipped when
 an existing local copy already matches. Re-running resumes an interrupted download.
 
-    python scripts/download_ptbxl.py --root PTB-XL
-    python scripts/download_ptbxl.py --root PTB-XL --verify-only
-    python scripts/download_ptbxl.py --root sample --include records100/00000/
+    python -m src.download_ptbxl --root data/raw/PTB-XL
+    python -m src.download_ptbxl --root data/raw/PTB-XL --verify-only
+    python -m src.download_ptbxl --root sample --include records100/00000/
 """
 
 from __future__ import annotations
@@ -26,6 +26,12 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+
+# Support running this file directly from the checkout.
+if __package__ is None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src.config import resolve_data_root
 
 MIRRORS = (
     "https://physionet-open.s3.amazonaws.com/ptb-xl/1.0.3/",
@@ -160,7 +166,7 @@ def ensure(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--root", type=Path, default=Path("PTB-XL"))
+    parser.add_argument("--root", type=Path, default=resolve_data_root())
     parser.add_argument("--rates", type=int, nargs="+", default=[100], choices=[100, 500])
     parser.add_argument(
         "--include", action="append", default=[], help="only paths with this prefix (repeatable)"

@@ -1,7 +1,7 @@
 """Step 4: plot all 12 leads of forecasts against the truth.
 
-    python src/visualize.py --model blend
-    python src/visualize.py --model gated --ecg-ids 5139 19978
+    python -m src.visualize --model blend
+    python -m src.visualize --model gated --ecg-ids 5139 19978
 
 Without ``--ecg-ids`` it plots three records at the 10th, 50th and 90th percentile of
 the model's MAE (good, typical and poor). Figures go to ``outputs/<split>/<model>/``.
@@ -10,14 +10,19 @@ the model's MAE (good, typical and poor). Figures go to ``outputs/<split>/<model
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 import numpy as np
 from matplotlib.figure import Figure
 
-from config import DEFAULT_CONFIG, load_config
-from data import FS, LEADS, load_split
-from predict import FORECASTS, forecast
+# Support running this file directly from the checkout.
+if __package__ is None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src.config import DEFAULT_CONFIG, load_config
+from src.ecg_loader import FS, LEADS, load_split
+from src.forecaster import FORECASTS, forecast
 
 SHOWN_HISTORY = 100  # samples of history drawn before the forecast (1 s)
 
@@ -69,13 +74,13 @@ def main() -> None:
         if missing:
             raise SystemExit(f"ecg ids not in the {args.split} split: {sorted(missing)}")
         index = np.array([np.flatnonzero(ids == e)[0] for e in args.ecg_ids])
-        labels = [f"ecg {e}" for e in args.ecg_ids]
+        labels = [""] * len(args.ecg_ids)
     else:
         prediction, _ = forecast(cfg, args.model, split)
         mae = np.abs(prediction - split.target).mean(axis=(1, 2))
         order = np.argsort(mae)
         index = order[[int(q * (len(order) - 1)) for q in (0.1, 0.5, 0.9)]]
-        labels = ["10th percentile MAE", "median MAE", "90th percentile MAE"]
+        labels = [" (10th percentile MAE)", " (median MAE)", " (90th percentile MAE)"]
 
     chosen = split.subset(index)
     prediction, _ = forecast(cfg, args.model, chosen)
@@ -90,7 +95,7 @@ def main() -> None:
             chosen.target[i],
             prediction[i],
             chosen.sn4[i] if args.with_sn4 else None,
-            f"{args.model}: ECG {ecg_id} ({label}), MAE {mae:.4f} mV",
+            f"{args.model}: ECG {ecg_id}{label}, MAE {mae:.4f} mV",
             path,
         )
         print(f"saved {path}")

@@ -1,8 +1,8 @@
 # Main settings. Every command reads this file; pass --config to use another copy.
 
 data:
-  root: PTB-XL                # PTB-XL v1.0.3 folder (contains ptbxl_database.csv)
-  prepared_dir: data          # where src/preprocessing.py writes the arrays
+  root: data/raw/PTB-XL       # existing downloads in PTB-XL/ are detected by the loader
+  prepared_dir: data/preprocessed
   history: 700                # observed samples at 100 Hz (7.0 s)
   horizon: 290                # forecast samples (2.9 s); the last 10 samples are trimmed
   train_folds: [1, 2, 3, 4, 5, 6, 7, 8]

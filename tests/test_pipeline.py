@@ -7,11 +7,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import evaluate
-import memorization
-import train
-import visualize
-from config import load_config
+from src import evaluate, memorization, train, visualize
+from src.config import load_config
 
 
 def run(module, monkeypatch, *args: str) -> None:

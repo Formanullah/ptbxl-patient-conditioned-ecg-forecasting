@@ -6,6 +6,9 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .ipynb_checkpoints/
+*.egg-info/
+/build/
+/dist/
 
 # Dataset and generated files
 /PTB-XL/
@@ -16,5 +19,6 @@ __pycache__/
 # Results of earlier experiments kept locally
 /results/
 /mlruns/
+/reports
 
 .DS_Store

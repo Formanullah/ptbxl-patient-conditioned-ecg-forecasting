@@ -1,4 +1,4 @@
-"""Load ``configs/training.yaml`` into typed, read-only settings."""
+"""Load ``configs/base.yaml`` into typed, read-only settings."""
 
 from __future__ import annotations
 
@@ -8,7 +8,8 @@ from typing import Any
 
 import yaml
 
-DEFAULT_CONFIG = Path("configs/training.yaml")
+DEFAULT_CONFIG = Path("configs/base.yaml")
+DEFAULT_DATA_ROOT = Path("data/raw/PTB-XL")
 SPLITS = ("train", "val", "test")
 
 
@@ -51,12 +52,27 @@ class Config:
     raw: dict[str, Any] = field(repr=False)
 
 
+def resolve_data_root(path: Path = DEFAULT_DATA_ROOT) -> Path:
+    """Prefer the configured path and detect a complete legacy directory layout."""
+    legacy = Path("PTB-XL")
+    if (
+        path == DEFAULT_DATA_ROOT
+        and not path.exists()
+        and (legacy / "ptbxl_database.csv").is_file()
+    ):
+        return legacy
+    return path
+
+
 def load_config(path: str | Path = DEFAULT_CONFIG) -> Config:
     """Read and validate a YAML configuration file."""
-    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    path = Path(path)
+    if path == Path("configs/training.yaml") and not path.exists():
+        path = DEFAULT_CONFIG
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     d, t, p = raw["data"], raw["training"], raw["paths"]
     data = DataConfig(
-        root=Path(d["root"]),
+        root=resolve_data_root(Path(d["root"])),
         prepared_dir=Path(d["prepared_dir"]),
         history=int(d["history"]),
         horizon=int(d["horizon"]),

@@ -1,6 +1,6 @@
 """Step 5: check whether a model memorizes training data or generalizes.
 
-    python src/memorization.py --model gated
+    python -m src.memorization --model gated
 
 Four checks on the validation split (patients never seen in training):
 
@@ -25,16 +25,22 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import torch
 
-from config import DEFAULT_CONFIG, load_config
-from data import Split, load_split
-from evaluate import sample
-from models import MODEL_NAMES
-from predict import forecast
+# Support running this file directly from the checkout.
+if __package__ is None:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src.config import DEFAULT_CONFIG, load_config
+from src.ecg_loader import Split, load_split
+from src.evaluate import sample
+from src.forecaster import forecast
+from src.models import MODEL_NAMES
 
 HISTORY_STEP = 4  # 100 Hz -> 25 Hz for history similarity
 TARGET_STEP = 2  # 100 Hz -> 50 Hz for future similarity

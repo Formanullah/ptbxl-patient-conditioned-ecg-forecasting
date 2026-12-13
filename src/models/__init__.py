@@ -11,7 +11,7 @@ correction to it:
     additive:  forecast = sn4 + correction(h)
 
 The latest model, ``blend``, is not trained separately: it averages the trained
-``additive`` and ``gated`` ensembles (see ``predict.forecast``).
+``additive`` and ``gated`` ensembles (see ``src.forecaster.forecast``).
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ from typing import Any
 
 from torch import nn
 
-from models.cnn_lstm import CNNLSTM, SN4CNNLSTM
-from models.transformer import Transformer
+from src.models.cnn_lstm import CNNLSTM, SN4CNNLSTM
+from src.models.transformer import Transformer
 
 MODEL_NAMES = ("cnn_lstm", "transformer", "gated", "additive")
 

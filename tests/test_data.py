@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-import data
-from config import load_config
+from src import ecg_loader as data
+from src.config import DEFAULT_CONFIG, load_config
 from tests.conftest import make_split, synthetic_records
 
 
@@ -60,8 +60,34 @@ def test_save_and_load_split(tmp_path):
 
 
 def test_config_rejects_overlapping_folds(tmp_path):
-    text = Path("configs/training.yaml").read_text().replace("val_folds: [9]", "val_folds: [8]")
+    text = Path("configs/base.yaml").read_text().replace("val_folds: [9]", "val_folds: [8]")
     path = tmp_path / "config.yaml"
     path.write_text(text)
     with pytest.raises(ValueError, match="overlap"):
         load_config(path)
+
+
+def test_legacy_and_current_dataset_locations(tmp_path, monkeypatch):
+    config_text = DEFAULT_CONFIG.read_text(encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    DEFAULT_CONFIG.parent.mkdir()
+    DEFAULT_CONFIG.write_text(config_text, encoding="utf-8")
+    cfg = load_config("configs/training.yaml")
+    assert cfg.data.root == Path("data/raw/PTB-XL")
+    assert cfg.data.prepared_dir == Path("data/preprocessed")
+
+    legacy = Path("PTB-XL")
+    legacy.mkdir()
+    (legacy / "ptbxl_database.csv").touch()
+    assert load_config().data.root == legacy
+    cfg.data.root.mkdir(parents=True)
+    assert load_config().data.root == cfg.data.root
+
+    split = make_split(4, seed=0, first_patient=0)
+    data.save_split(Path("data/val"), split)
+    np.testing.assert_array_equal(
+        data.load_split(cfg.data.prepared_dir, "val").history, split.history
+    )
+    data.save_split(cfg.data.prepared_dir / "train", split)
+    with pytest.raises(FileNotFoundError):
+        data.load_split(cfg.data.prepared_dir, "val")

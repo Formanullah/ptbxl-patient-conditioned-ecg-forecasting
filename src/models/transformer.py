@@ -5,7 +5,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from models.cnn_lstm import N_LEADS
+from src.models.cnn_lstm import N_LEADS
 
 
 class Transformer(nn.Module):

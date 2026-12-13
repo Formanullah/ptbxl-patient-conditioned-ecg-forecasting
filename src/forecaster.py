@@ -1,4 +1,4 @@
-"""Load trained runs and produce forecasts, shared by evaluation, plots and checks.
+"""Load trained runs and forecast, including the additive/gated blend.
 
 A model's forecast is the average over all its trained seeds (an ensemble). The latest
 model, ``blend``, averages the ``additive`` and ``gated`` ensembles with the weights in
@@ -12,11 +12,11 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from baselines import flat
-from config import Config
-from data import Split
-from models import MODEL_NAMES, build_model
-from train import pick_device
+from src.baselines import flat
+from src.config import Config
+from src.ecg_loader import Split
+from src.models import MODEL_NAMES, build_model
+from src.train import pick_device
 
 FORECASTS = (*MODEL_NAMES, "blend", "sn4", "flat")
 
@@ -35,7 +35,7 @@ def checkpoints(cfg: Config, model_name: str) -> list[Path]:
     if not paths:
         raise FileNotFoundError(
             f"no trained {model_name} runs in {cfg.experiments_dir / model_name}; "
-            f"run `python src/train.py --model {model_name}` first"
+            f"run `python -m src.train --model {model_name}` first"
         )
     return paths
 
