@@ -1,0 +1,207 @@
+% Compile twice from the repository root or from docs/.
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=23mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb,booktabs,graphicx,microtype}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{./}{../}}
+
+\title{Additive and Gated ECG Forecasting with a Four-Cycle Baseline}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Model equations and related work}
+
+Let $x\in\mathbb R^{T\times12}$ be the observed ECG with $T=700$
+samples at 100\,Hz. The target $y$ contains $H=290$ future samples per
+lead. The following equations describe the project implementations.
+
+\paragraph{\texttt{sn4}: four-cycle seasonal-na\"ive baseline.}
+Hyndman and Athanasopoulos describe seasonal-na\"ive forecasting as repeating
+the most recent observation from the same seasonal position \cite{hyndman}.
+The project estimates a cardiac period $p$ from the multi-lead
+autocorrelation of first differences. When sufficient lead-II R--R intervals
+are available, their median restricts the period search. Let
+$\widetilde x_{\ell}(u)$ be linear interpolation of observed lead $\ell$
+at sample position $u$, and let $\mu_{k,\ell}$ be the mean of the $k$th
+most recent cycle, with $k=0$ for the most recent cycle. For zero-based
+future sample $t$, the baseline is
+\[
+ u_{t,k}=T+t-p\!\left(\left\lceil\frac{t+1}{p}\right\rceil+k\right),
+ \qquad
+ B_{t,\ell}(x)=\mu_{0,\ell}
+       +\frac{1}{K}\sum_{k=0}^{K-1}
+         \bigl[\widetilde x_{\ell}(u_{t,k})-\mu_{k,\ell}\bigr],
+\]
+where $K$ is the number of cycles available to the forecast, up to four.
+The equation describes the usual branch with at least one usable cycle.
+Every term comes from the current ECG's observed history. BeatLex also
+uses recurring patterns for forecasting and includes ECG experiments
+\cite{beatlex}. It learns a lexicon of repeated patterns, while
+\texttt{sn4} constructs a phase-aligned mean of recent cycles.
+
+\paragraph{Additive: a baseline plus a learned residual correction.}
+A CNN--LSTM encodes the history into $h_A=f_A(x)$. A linear head predicts
+a voltage correction $C_A(x)=\operatorname{reshape}(W_Ah_A+b_A)$.
+The prediction is
+\[
+ \widehat y_A=B(x)+C_A(x).
+\]
+The training loss is MAE against the full future. Since $B(x)$ is fixed
+for each history, minimizing this loss is equivalent to using $y-B(x)$
+as the correction target. Zhang's ARIMA--neural network hybrid gives
+a classical example of additive residual forecasting \cite{zhang}.
+LSTNet provides a closer architectural analogy by combining a CNN/RNN
+path with a linear autoregressive contribution \cite{lstnet}. The
+structured term in this ECG model is a four-cycle baseline.
+
+\paragraph{Gated: a sigmoid-weighted baseline plus a learned correction.}
+A separately trained CNN--LSTM provides $h_G=f_G(x)$ and two outputs
+of shape $H\times12$:
+\[
+ \begin{aligned}
+ C_G(x)&=\operatorname{reshape}(W_Ch_G+b_C),\\
+ g(x)&=\sigma\!\left(\operatorname{reshape}(W_gh_G+b_g)\right),\\
+ \widehat y_G&=g(x)\odot B(x)+C_G(x).
+ \end{aligned}
+\]
+The gate scales the baseline at each future sample and lead, while
+the correction enters with coefficient one. This is a learned gate on a
+structured forecast path. Highway Networks provide an antecedent for
+sigmoid gates that regulate how much an input path contributes
+\cite{highway}.
+
+\section{Visualization across patients}
+
+We selected one ECG per patient by lowest ECG ID, then drew six distinct
+fold-9 patients with seed 42 before scoring them. We plotted the observed
+ECG, the actual future, and the Additive forecast for all 12 leads.
+Figure~\ref{fig:components} shows the first two selected ECGs in ID order.
+The full set contains ECGs 1518, 8282, 8438, 12863, 15706, and 17777.
+The following comparisons use all 2,179 eligible validation ECGs from
+1,938 patients and aggregate the errors across all 12 leads.
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=.94\linewidth]{outputs/notebook-full/explainability/val/additive_components/all_leads/forecast_ecg1518.png}
+
+\smallskip
+\includegraphics[width=.94\linewidth]{outputs/notebook-full/explainability/val/additive_components/all_leads/forecast_ecg8282.png}
+\caption{Additive forecasts for two different validation patients. Each
+panel covers all 12 leads and shows the final second of observed history
+and the 2.9-second forecast alongside the recorded future. The vertical
+marker indicates the forecast boundary. Each lead has its own voltage
+scale.}
+\label{fig:components}
+\end{figure}
+
+\section{Checks for generalization and training-record copying}
+
+The 17,392 training reference ECGs came from 15,007 patients, with zero
+patient overlap with validation. The lookup baseline copied the future
+of the closest training history after matching per-lead levels. Neighbors
+were selected by Euclidean distance on centered histories downsampled to
+25\,Hz. For the future-similarity diagnostic, we centered each waveform,
+selected the nearest training future at 50\,Hz and measured MAE at the
+original 100\,Hz. Comparing training proximity for model forecasts and
+real futures is related to the data-copying diagnostics of Meehan et al.
+\cite{meehan}. Our descriptive comparison does not implement their
+hypothesis test.
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{lr}
+\toprule
+Forecast & Patient-macro MAE (mV) \\
+\midrule
+Training-history lookup & 0.13859 \\
+\texttt{sn4} & 0.12201 \\
+Additive & 0.10138 \\
+Gated & 0.08647 \\
+\bottomrule
+\end{tabular}
+\caption{Pointwise voltage error on the same fold-9 patients.}
+\label{tab:mae}
+\end{table}
+
+Additive lowered MAE relative to \texttt{sn4} for 92.4\% of validation
+patients. The mean paired reduction was 0.02063\,mV (95\% patient
+bootstrap interval 0.01932--0.02194\,mV). Relative to the training
+lookup, Additive improved MAE for 87.0\% of patients, with a mean
+reduction of 0.03721\,mV (95\% interval 0.03536--0.03910\,mV).
+The training and validation comparison with one ECG from each of
+1,938 patients per split gave Additive MAE of 0.09665 and 0.10128\,mV
+respectively. The validation score was about 4.8\% higher.
+
+We also kept each validation patient's \texttt{sn4} forecast and replaced
+only the learned correction with one from another patient. Across one
+ECG per validation patient, the original correction gave MAE of
+0.10128\,mV and the swapped correction gave 0.14297\,mV. The correct
+history--correction pairing had lower MAE in 98.7\% of cases.
+This tests whether the model's correction is interchangeable across
+patients. It supports dependence on the matching history.
+
+The nearest-training-future results give a more qualified picture.
+The mean centered distance to a training future was 0.07964\,mV for
+Additive, 0.09332\,mV for the actual futures, and 0.07354\,mV for
+\texttt{sn4}. The closest training future was closer to the Additive
+forecast than the corresponding actual future was in 69.4\% of
+validation recordings. Common or smoothed waveforms can also yield
+low distances, as the \texttt{sn4} comparison illustrates.
+Taken together, the results argue against a simple one-nearest-neighbor
+copying explanation for the Additive forecasts. Individual instances of
+training example memorization remain possible. Fold~9 was used for
+checkpoint selection, so these checks describe validation behavior.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{outputs/notebook-full/explainability/val/additive_components/memorization_checks.png}
+\caption{Validation diagnostics. The left panel compares errors against
+recorded future waveforms. The right panel compares distances to the
+training reference set. Each dot is a validation patient after averaging
+their recordings. Below the diagonal, the Additive forecast is closer to
+a training future than the actual future is.}
+\end{figure}
+
+\begin{thebibliography}{9}
+\small
+\bibitem{hyndman}
+Hyndman, R.~J., and Athanasopoulos, G. (2021).
+\emph{Forecasting: Principles and Practice}, 3rd ed. OTexts.
+\url{https://otexts.com/fpp3/simple-methods.html}.
+
+\bibitem{beatlex}
+Hooi, B., et al. (2017).
+BeatLex: Summarizing and forecasting time series with patterns.
+\emph{ECML PKDD}.
+\url{https://bhooi.github.io/beatlex/index.html}.
+
+\bibitem{zhang}
+Zhang, G.~P. (2003).
+Time series forecasting using a hybrid ARIMA and neural network model.
+\emph{Neurocomputing}, 50, 159--175.
+\url{https://doi.org/10.1016/S0925-2312(01)00702-0}.
+
+\bibitem{lstnet}
+Lai, G., Chang, W.-C., Yang, Y., and Liu, H. (2018).
+Modeling long- and short-term temporal patterns with deep neural networks.
+\emph{SIGIR}.
+\url{https://arxiv.org/abs/1703.07015}.
+
+\bibitem{highway}
+Srivastava, R.~K., Greff, K., and Schmidhuber, J. (2015).
+Training very deep networks.
+\emph{NeurIPS}.
+\url{https://arxiv.org/abs/1507.06228}.
+
+\bibitem{meehan}
+Meehan, C., Chaudhuri, K., and Dasgupta, S. (2020).
+A three sample hypothesis test for evaluating generative models.
+\emph{AISTATS}.
+\url{https://proceedings.mlr.press/v108/meehan20a.html}.
+\end{thebibliography}
+\end{document}

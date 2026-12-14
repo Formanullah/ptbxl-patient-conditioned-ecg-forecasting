@@ -1,0 +1,19 @@
+{
+  "records": 2179,
+  "patients": 1938,
+  "folds": [
+    9
+  ],
+  "blend_weights": {
+    "additive": 0.9,
+    "gated": 0.1
+  },
+  "waveform_selection_metrics": [
+    "dtw_mae",
+    "template_mae",
+    "beat_timing_ms"
+  ],
+  "example_seed": 42,
+  "bootstrap_draws": 5000,
+  "near_duplicate_max_sample_difference_mV": 0.001
+}

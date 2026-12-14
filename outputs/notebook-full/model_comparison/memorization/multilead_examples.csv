@@ -1,0 +1,5 @@
+ecg_id,patient_id,fold,blend_neighbor_mae_mV,actual_neighbor_mae_mV,sn4_neighbor_mae_mV,blend_neighbor_train_ecg_id,selection
+11225,20691.0,9,0.036769625,0.044573598,0.03770191,5064,Closest
+406,11864.0,9,0.059741586,0.10238677,0.056656647,9393,25th percentile
+4485,5786.0,9,0.069914155,0.095712684,0.06435172,20002,Median
+849,7475.0,9,0.10569648,0.115681745,0.07744192,14058,90th percentile

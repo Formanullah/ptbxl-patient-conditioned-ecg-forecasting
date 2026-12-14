@@ -1,0 +1,52 @@
+{
+  "seed": 42,
+  "training_reference_ecgs": 17392,
+  "training_reference_patients": 15007,
+  "validation_ecgs": 2179,
+  "validation_patients": 1938,
+  "training_validation_patient_overlap": 0,
+  "example_ecg_ids": [
+    1518,
+    8282,
+    8438,
+    12863,
+    15706,
+    17777
+  ],
+  "patient_macro_mean_mV": {
+    "additive_mae_mV": 0.10137567669153214,
+    "sn4_mae_mV": 0.12200927734375,
+    "gated_mae_mV": 0.08646909147500992,
+    "lookup_mae_mV": 0.13858555257320404,
+    "actual_nearest_mV": 0.09331530332565308,
+    "additive_nearest_mV": 0.07964037358760834,
+    "sn4_nearest_mV": 0.07353569567203522,
+    "additive_to_own_sn4_mV": 0.05093562602996826,
+    "additive_to_truth_centered_mV": 0.09724597632884979
+  },
+  "paired_patient_improvement_over": {
+    "sn4": {
+      "mean_reduction_mV": 0.020633602514863014,
+      "patient_bootstrap_ci95_mV": [
+        0.019322153786197303,
+        0.02193673690780997
+      ],
+      "fraction_of_patients_with_lower_additive_mae": 0.9236326109391125
+    },
+    "lookup": {
+      "mean_reduction_mV": 0.03720986843109131,
+      "patient_bootstrap_ci95_mV": [
+        0.03536017956212163,
+        0.03910255655646324
+      ],
+      "fraction_of_patients_with_lower_additive_mae": 0.8704850361197111
+    }
+  },
+  "additive_centered_nearest_closer_than_own_truth_record_fraction": 0.6938962826984856,
+  "matched_patient_count_per_split": 1938,
+  "additive_matched_train_mae_mV": 0.09665247052907944,
+  "additive_matched_val_mae_mV": 0.10127697885036469,
+  "matched_correction_mae_mV": 0.10127697885036469,
+  "swapped_correction_mae_mV": 0.1429740935564041,
+  "correction_used_history_only": true
+}

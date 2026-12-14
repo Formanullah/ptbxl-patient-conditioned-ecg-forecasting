@@ -1,0 +1,18 @@
+{
+  "exploratory": true,
+  "folds": [
+    9
+  ],
+  "seed": 42,
+  "nominal_coverage": 0.9,
+  "representative": "lowest ECG ID per patient",
+  "example_ecg_id": 30,
+  "checkpoints_sha256": {
+    "additive": {
+      "experiments/notebook-full/additive/seed42/model.pt": "68d286219a5b53e1b3b0cebd6050a19d84c30de322fe60dd659ccd76b5f03921"
+    },
+    "transformer": {
+      "experiments/notebook-full/transformer/seed42/model.pt": "db01269d75246a1595f45f629edd60c63dc7d30729cfe2ddd6896cc783adda9c"
+    }
+  }
+}

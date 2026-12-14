@@ -1,0 +1,3 @@
+model,nominal_coverage,calibration_patients,evaluation_patients,pointwise_coverage,pointwise_mean_width_mV,whole_waveform_covered,whole_waveform_coverage,whole_waveform_width_mV
+blend,0.9,969,969,0.9005444646098003,0.4640668034553528,885,0.913312693498452,5.58814001083374
+gated,0.9,969,969,0.9017908615351767,0.37385135889053345,880,0.9081527347781218,5.50998592376709

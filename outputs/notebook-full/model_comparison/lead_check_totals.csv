@@ -1,0 +1,5 @@
+model,record_pair_checks,identical_waveforms,all_samples_within_1uV
+additive,143814,0,0
+blend,143814,0,0
+cnn_lstm,143814,0,0
+gated,143814,0,0

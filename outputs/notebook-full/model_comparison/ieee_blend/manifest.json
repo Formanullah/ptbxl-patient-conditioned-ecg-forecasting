@@ -1,0 +1,26 @@
+{
+  "ecg_ids": [
+    11225,
+    406,
+    4485,
+    849
+  ],
+  "selection_csv": "outputs/notebook-full/model_comparison/memorization/multilead_examples.csv",
+  "validation_folds": [
+    9
+  ],
+  "history_samples": 700,
+  "forecast_samples": 290,
+  "sample_rate_hz": 100,
+  "mask_samples": 10,
+  "masks_per_record": 840,
+  "recompute_sn4": true,
+  "blend_weights": {
+    "additive": 0.9,
+    "gated": 0.1
+  },
+  "checkpoint_sha256": {
+    "experiments/notebook-full/additive/seed42/model.pt": "68d286219a5b53e1b3b0cebd6050a19d84c30de322fe60dd659ccd76b5f03921",
+    "experiments/notebook-full/gated/seed42/model.pt": "00ad129e8a1900cbac288df0bbb9f4b20ee014ba9b42c15046fc21913d7b8132"
+  }
+}

@@ -1,0 +1,3 @@
+model,nominal_coverage,calibration_patients,evaluation_patients,pointwise_coverage,pointwise_mean_width_mV,whole_waveform_covered,whole_waveform_coverage,whole_waveform_width_mV
+additive,0.9,969,969,0.9005592920773875,0.4804958403110504,888,0.9164086687306502,5.676786422729492
+transformer,0.9,969,969,0.900557512781277,0.3751547932624817,877,0.9050567595459237,5.628220558166504

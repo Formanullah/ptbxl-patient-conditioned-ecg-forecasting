@@ -1,0 +1,611 @@
+% Run pdflatex twice from the repository root with IEEEtran installed.
+% Add authors and affiliations before submission.
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb,booktabs,graphicx}
+\usepackage[hidelinks]{hyperref}
+\renewcommand{\ttdefault}{cmtt}
+\graphicspath{{./}{../}}
+
+\newcommand{\blendfig}{outputs/notebook-full/model_comparison/ieee_blend/}
+\newcommand{\memfig}{outputs/notebook-full/model_comparison/memorization/}
+\newcommand{\uqfig}{outputs/notebook-full/uq/exploratory_val/seed42_alpha0.1_blend-gated/}
+\newcommand{\sn}{\texttt{sn4}}
+
+\title{Blending Seasonal and Neural Forecasts for 12-Lead ECG on PTB-XL}
+\author{}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We forecast 2.9\,s of 12-lead electrocardiography from 7.0\,s of observed
+signal using a fixed combination of two CNN--LSTM models. The Additive
+member corrects a four-cycle seasonal baseline, and the Gated member
+learns the weight of that baseline at each future time and lead.
+On 2,179 fold-9 ECGs from 1,938 PTB-XL patients, Blend achieved the lowest
+dynamic time warping error (0.05767\,mV) and beat-template error
+(0.06363\,mV) among the evaluated methods. Gated achieved the lowest
+pointwise error (0.08647\,mV versus 0.09857\,mV for Blend). Blend
+outperformed a nearest-training-history lookup in pointwise error.
+A history-only baseline had similarly close matches to training
+waveforms, so waveform similarity alone could not establish memorization.
+Temporal occlusion of four ECGs and exploratory conformal prediction
+bands characterize the sensitivity and voltage uncertainty of Blend.
+\end{abstract}
+
+\begin{IEEEkeywords}
+ECG forecasting, forecast combination, CNN--LSTM, temporal occlusion,
+conformal prediction, PTB-XL
+\end{IEEEkeywords}
+
+\input{docs/ieee_blend_section1.tex}
+
+\section{Data and Training Configuration}
+
+We used 100\,Hz PTB-XL v1.0.3 recordings \cite{wagner2020,wagnerdataset}.
+The prepared data have 17,392 ECGs from 15,007 training patients in
+official folds 1--8 and 2,179 ECGs from 1,938 validation patients in fold~9.
+Twenty-six training and four validation recordings failed the quality
+screen. The splits are patient-disjoint and used no patient cap. Fold~10
+was reserved for test evaluation and contributed no results to this
+report. The models use ECG alone, without demographic or longitudinal
+patient-history features.
+
+The loader rejects a recording if any lead contains a flat run of
+at least 50 samples, a plateau of at least five samples at an
+absolute signal extremum of at least 1\,mV, or a limb-lead identity
+residual above 0.01\,mV RMS. The final ten samples are discarded
+under the project's conversion-artifact rule. The first $T=700$
+samples are input and the next $H=290$ form the target at times
+$7.00$--$9.89$\,s. Input and output arrays use the original float32
+voltage scale in mV. ECG cleaning inside the R-peak detector is used
+for beat detection. The neural inputs have no normalization or
+band-pass filtering in this configuration.
+
+The training configuration uses seed 42, AdamW (learning rate
+$10^{-3}$, weight decay $10^{-4}$), batches of 64, absolute-error
+loss, and a gradient norm cap of 1. The epoch cap is 100. Training
+stops after five epochs without validation L1 improving by more than
+$10^{-6}$\,mV, then restores the selected checkpoint. The configured
+device is automatic, with four PyTorch CPU threads and eight data
+and evaluation workers. Table~\ref{tab:epochs} gives the actual
+epoch counts. Checkpoint selection uses record-sample validation L1.
+Reported patient-macro scores use the aggregation defined below.
+
+\begin{table}[!t]
+\centering
+\caption{Saved training histories for the notebook-full run.}
+\label{tab:epochs}
+\begin{tabular}{lrrr}
+\toprule
+Model & Epochs run & Selected & Val. L1 (mV) \\
+\midrule
+CNN--LSTM & 76 & 71 & 0.08872 \\
+Additive & 67 & 62 & 0.10165 \\
+Gated & 47 & 42 & 0.08698 \\
+Transformer & 73 & 68 & 0.08911 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Forecast Construction}
+
+Let $x\in\mathbb{R}^{T\times12}$ be the history, $y$ the measured
+future, and $b(x)\in\mathbb{R}^{H\times12}$ the \sn{} forecast.
+The lead order is I, II, III, aVR, aVL, aVF, V1--V6.
+
+\subsection{Seasonal baseline}
+
+The estimated period $\hat p$ (in samples) maximizes the summed
+autocorrelation of mean-centered first differences across leads.
+When at least two valid R--R intervals are available, the lead-II
+R-peak detector constrains the lag search to approximately
+$0.75$--$1.25$ times the median plausible R--R interval. The full
+search range is 25--200 samples and the peak is refined by parabolic
+interpolation when possible. For forecast index $t=0,\ldots,H-1$
+and cycle index $k=0,\ldots,K-1$,
+\begin{equation}
+ u_{t,k}=T+t-\hat p\left(\left\lceil\frac{t+1}{\hat p}\right\rceil+k\right).
+\end{equation}
+Here $K\leq4$ excludes cycles with insufficient history. Let
+$\widetilde x_\ell(u)$ denote linear interpolation on lead $\ell$ and
+$\mu_{k,\ell}$ the mean of the corresponding observed cycle segment.
+Then
+\begin{equation}
+ b_{t,\ell}=\mu_{0,\ell}+
+ \frac{1}{K}\sum_{k=0}^{K-1}
+       \bigl[\widetilde x_\ell(u_{t,k})-\mu_{k,\ell}\bigr].
+\end{equation}
+This extrapolates an average of recent beat morphologies at a fixed
+period and restores the level of the most recent cycle. The Flat
+reference repeats each lead's observed median over the horizon.
+
+\subsection{Learned corrections and fixed combination}
+
+The two Blend members and the plain CNN--LSTM each have two 64-channel
+temporal convolutions (kernel 7, stride 2, padding 3) with GELU
+activations, reducing 700 time steps to 175. A two-layer LSTM with 128
+hidden units per layer encodes those features. An affine head maps the
+last hidden state $h$ to 3,480 forecast coordinates. The two
+separately trained members have correction heads $c_A(x)$ and $c_G(x)$
+in mV. Gated also has a dimensionless sigmoid gate
+$g(x)=\sigma(W_g h_G+d_g)$ of the same shape. Their outputs are
+\begin{align}
+  \widehat y_A &= b+c_A, \quad
+  \widehat y_G = g\odot b+c_G,\\
+  \widehat y_B &= 0.9\widehat y_A+0.1\widehat y_G\nonumber\\
+               &= (0.9+0.1g)\odot b+0.9c_A+0.1c_G.\label{eq:blend}
+\end{align}
+Equation~\eqref{eq:blend} combines two frozen forecasts with no added
+trainable parameters. The effective baseline multiplier lies between
+0.9 and 1.0 at each coordinate. The learned corrections can reinforce
+or offset the baseline, so the multiplier alone does not determine
+how much of the final voltage comes from the baseline.
+
+The plain CNN--LSTM predicts voltage directly. The comparison
+Transformer consumes 70 joint 12-lead history tokens of 10 samples each
+and produces 29 future tokens via learned decoder queries. It uses
+learned source positions, 128-dimensional embeddings, eight attention
+heads, three encoder layers, two decoder layers, a 512-unit feed-forward
+network, and dropout 0.1.
+
+\section{Validation Performance}
+
+For each ECG, pointwise MAE averages $|y_{t,\ell}-\widehat y_{t,\ell}|$
+across all 3,480 coordinates. We average each error over a patient's
+recordings first, then average the resulting errors over patients.
+For dynamic time warping (DTW), each lead is aligned within a
+$\pm$100\,ms band with absolute voltage cost. The cumulative cost is
+divided by the horizon length and averaged over leads. Beat-template
+MAE compares median templates across leads, aligned on lead-II R
+peaks and measured over $[-250,450)$\,ms relative to each beat, with
+level referenced to 80\,ms before R. A zero template is used when
+a target template exists and the forecast lacks one. The paired
+template analysis covers 1,927 patients with available targets.
+Beat timing is the symmetric mean nearest-R-peak distance on
+lead II, capped at 300\,ms. If only one series has a detection,
+the error is 300\,ms. If both have none, it is zero.
+
+\begin{table}[!t]
+\centering
+\caption{Fold-9 patient-macro errors. The first three errors are in mV.
+Timing is in ms. Lowest values are bold.}
+\label{tab:performance}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrrr}
+\toprule
+Model & MAE & DTW & Template & Timing \\
+\midrule
+Flat & 0.11556 & 0.11556 & 0.10459 & 298.37 \\
+\sn{} & 0.12201 & 0.07989 & 0.06425 & \textbf{89.15} \\
+CNN--LSTM & 0.08791 & 0.07479 & 0.13162 & 265.48 \\
+Transformer & 0.08849 & 0.07699 & 0.13242 & 245.56 \\
+Additive & 0.10138 & 0.05822 & 0.06406 & 89.64 \\
+Gated & \textbf{0.08647} & 0.06759 & 0.08899 & 116.46 \\
+Blend & 0.09857 & \textbf{0.05767} & \textbf{0.06363} & 89.42 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Blend had the lowest DTW and template errors in Table~\ref{tab:performance}.
+Gated minimized pointwise MAE, and \sn{} had a slightly lower timing
+error than Blend. Table~\ref{tab:paired} reports percentile intervals
+from 5,000 paired patient bootstrap draws. Blend improved on Additive
+in pointwise, DTW, and template error by small absolute amounts.
+The timing interval for Blend versus Additive spans zero.
+Relative to Gated, Blend gives up 0.01210\,mV in fixed-time MAE
+and improves timing by 27.04\,ms. The 95\% confidence intervals
+express sampling uncertainty in the mean differences for fixed
+checkpoints. They exclude variability from retraining.
+
+\begin{table}[!t]
+\centering
+\caption{Paired patient-macro differences (Blend minus comparator).
+Brackets show 95\% bootstrap confidence intervals. Negative favors
+Blend. Timing is in ms and all other differences are in mV.}
+\label{tab:paired}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llr}
+\toprule
+Comparator & Metric & Difference [95\% CI] \\
+\midrule
+Additive & MAE & $-0.00281\ [-0.00290,-0.00271]$ \\
+         & DTW & $-0.00055\ [-0.00064,-0.00046]$ \\
+         & Template & $-0.00043\ [-0.00069,-0.00018]$ \\
+         & Timing & $-0.22\ [-0.52,0.08]$ \\
+Gated    & MAE & $0.01210\ [0.01124,0.01299]$ \\
+         & DTW & $-0.00991\ [-0.01076,-0.00906]$ \\
+         & Template & $-0.02536\ [-0.02725,-0.02346]$ \\
+         & Timing & $-27.04\ [-29.68,-24.40]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In the lead-specific comparison of Blend, Additive, Gated, and
+CNN--LSTM, Gated had the lowest patient-macro MAE on 11 of 12 leads.
+CNN--LSTM led on V5. Among 143,814 within-record lead-pair checks
+($2{,}179\binom{12}{2}$) per model, none of those four produced two
+exactly identical forecast leads or had a pair whose maximum sample
+difference was at most $1\,\mu$V. These comparisons establish output
+diversity in the observed forecasts. Physiological consistency of the
+predicted limb leads remains unmeasured.
+
+\section{Check for Training-Waveform Memorization}
+\label{sec:memorization}
+
+The review combined patient separation, a forecasting baseline
+that retrieves training ECGs, and an output similarity analysis.
+The lookup baseline finds a training ECG from its observed history
+alone, using centered Euclidean distances at 25\,Hz, then shifts
+the retrieved future by the difference in observed lead means.
+Mean record MAE was 0.09886\,mV for Blend versus 0.13934\,mV for lookup
+and 0.12177\,mV for \sn{}. Blend's mean record MAE on 2,179 sampled
+training ECGs was 0.09316\,mV. The validation value is 6.1\%
+higher. These diagnostics average records equally.
+
+We retrieved the nearest training future for each Blend forecast
+and its associated measured future. Retrieval used mean-centered
+future waveforms, Euclidean distance at 50\,Hz, and all 17,392
+training futures as references. Matches were scored by mean absolute
+distance at 100\,Hz. The mean distances were 0.07721\,mV for Blend,
+0.09395\,mV for measured futures and 0.07427\,mV for \sn{}. Blend
+and \sn{} were closer to a training future than the associated
+measured future was to its own closest training future in 86.4\%
+and 87.2\% of records, respectively. The history-only control shows
+that regularized periodic waveforms can resemble training ECGs even
+when the forecasting procedure uses only the observed history.
+Training-neighbor distances have also been used to study copying
+in generative models \cite{meehan2020}. Our descriptive results
+do not establish the absence of memorization.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=.83\textwidth,height=.59\textheight,keepaspectratio]{\memfig nearest_training_waveforms.png}
+\caption{Nearest-training-waveform diagnostic. The top panels compare
+the distance from the measured future to its nearest training future
+with the corresponding distance for Blend (left) and the history-only
+\sn{} control (right). Points below the diagonal have smaller distances
+for the forecasts. The bottom panels show two illustrative lead-II
+overlays. Distances use centered voltages.}
+\label{fig:memorization}
+\end{figure*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=.89\textwidth,height=.61\textheight,keepaspectratio]{\memfig nearest_training_multilead.png}
+\caption{Measured futures, Blend forecasts, and the closest training
+futures to the Blend forecasts on leads II, V2, and V6. Rows show
+four distinct validation patients at the minimum, 25th percentile,
+median, and 90th percentile of training-neighbor distance among one
+ECG per patient. Voltages are centered separately for each lead.}
+\label{fig:memorization-multilead}
+\end{figure*}
+
+Figure~\ref{fig:memorization} shows the cohort matches, and
+Fig.~\ref{fig:memorization-multilead} shows example matches on three leads.
+Figure~\ref{fig:combined} shows all 12 forecast leads for four
+validation patients, with individual forecasts in
+Figs.~\ref{fig:11225}--\ref{fig:849}. We used one ECG (lowest ECG ID) per patient
+and selected the minimum, 25th percentile, median, and 90th
+percentile distance from Blend to its retrieved training future.
+The cases span a range of training similarities and are illustrative.
+
+\section{Temporal Occlusion of Blend}
+
+We used fixed-window perturbation attribution, related to the
+learned dynamic masks of Crabb\'e and van der Schaar \cite{crabbe2021}.
+We separately replaced each of 70 consecutive 100\,ms windows in
+each of 12 leads. Replacement used the same lead's preceding 100\,ms
+mean, or its training-history mean for the first interval. Both
+model members and the shared \sn{} baseline were recomputed from
+the modified history. For a mask on input lead $j$ and interval $w$,
+let $x^{(j,w)}$ be the modified history. The map is
+\begin{equation}
+ S_{j,w} = \frac{1}{12H}\sum_{t,\ell}
+   \left|\widehat y_{B,t,\ell}(x^{(j,w)})-
+         \widehat y_{B,t,\ell}(x)\right|.\label{eq:occlusion}
+\end{equation}
+There are 840 voltage sensitivities in mV per ECG. We independently
+measure signed change in MAE against the measured future. A positive
+change means the intervention worsened the pointwise error.
+Figure~\ref{fig:occlusion} uses the same scale for all four ECGs.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{\blendfig blend_four_patients_occlusion.pdf}
+\caption{Blend sensitivity to masking a 100\,ms history interval in
+one lead. Color encodes mean absolute forecast change over all 12
+output leads and 290 future samples. All panels share the mV scale.}
+\label{fig:occlusion}
+\end{figure}
+
+\begin{table}[!t]
+\centering
+\caption{Peak Blend mask effects. Peak, mean over 840 masks, and
+signed $\Delta$MAE at the peak mask are in mV.}
+\label{tab:occlusion}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{rlrrrr}
+\toprule
+ECG & Lead & Interval (s) & Peak & Mean & $\Delta$MAE \\
+\midrule
+11225 & V4 & 3.2--3.3 & 0.01338 & 0.00059 & $-0.00508$ \\
+406   & V3 & 1.8--1.9 & 0.02998 & 0.00073 & $-0.00629$ \\
+4485  & V2 & 5.9--6.0 & 0.01066 & 0.00064 & $-0.00154$ \\
+849   & V5 & 6.9--7.0 & 0.00536 & 0.00063 & $+0.00017$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The peak lead and interval varied across ECGs
+(Table~\ref{tab:occlusion}). Only ECG~849 peaked in the final 100\,ms.
+It also had the greatest share of summed sensitivity in the last
+second (45.1\% versus 20.4--23.1\% for the other three). For three
+of the four ECGs the most influential mask lowered pointwise MAE.
+A large change in forecast voltage can therefore accompany either
+an increase or a decrease in forecasting error.
+
+Occluding a recent segment can affect the cycle level and the
+phase estimated by \sn{}, as well as both neural heads. Sharp
+waveform changes around QRS can affect the autocorrelation of first
+differences. The peak leads here are precordial and represent
+different electrical views \cite{kligfield2007}. Masking one lead can
+also disrupt natural multilead relationships. Confirming specific
+mechanisms requires a component-wise analysis and waveform
+landmarks. The four cases cannot establish a patient-level
+recurrence rate.
+
+The separate Transformer has native decoder cross-attention on
+ECG~553. The final layer, averaged across eight heads and then
+across output queries, assigns 21.6\% of the weight to the last
+history second. Those dimensionless weights cover joint 12-lead
+tokens. Attention can disagree with perturbation importance
+\cite{jain2019}, so the result describes the routing of attention
+in that Transformer example.
+
+\section{Exploratory Predictive Uncertainty}
+
+We applied split conformal prediction \cite{angelopoulos2023}
+to the frozen forecasts. One ECG per patient was selected by lowest
+ECG ID. With seed 42, 969 patients were used for calibration and
+969 different patients for evaluation. Assignments were identical
+for Blend, Gated, Additive, and Transformer. For calibration
+patient $i$, the pointwise score is
+$e_{i,t,\ell}=|y_{i,t,\ell}-\widehat y_{i,t,\ell}|$. The order
+statistic at rank $\lceil(969+1)\times0.9\rceil=873$ gives the
+half-width $q_{t,\ell}$ at each future coordinate. The pointwise
+prediction interval is $\widehat y_{t,\ell}\pm q_{t,\ell}$.
+The simultaneous interval uses $\widehat y_{t,\ell}\pm q_{\max}$,
+where $q_{\max}$ is calibrated at the same rank with one score per
+patient, $\max_{t,\ell}e_{i,t,\ell}$.
+
+\begin{table}[!t]
+\centering
+\caption{Exploratory 90\% bands on 969 fold-9 evaluation patients.
+Widths are full widths in mV, averaged across coordinates for
+pointwise bands. Whole-ECG coverage requires every future voltage
+to lie within its band.}
+\label{tab:uq}
+\small
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{lrrrr}
+\toprule
+ & \multicolumn{2}{c}{Pointwise} & \multicolumn{2}{c}{Whole ECG} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Model & Cover. & Width & Cover. & Width \\
+\midrule
+Blend & 90.05\% & 0.464 & 91.33\% & 5.588 \\
+Gated & 90.18\% & 0.374 & 90.82\% & 5.510 \\
+Additive & 90.06\% & 0.480 & 91.64\% & 5.677 \\
+Transformer & 90.06\% & 0.375 & 90.51\% & 5.628 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Blend and Gated both cover about 90\% of individual coordinates.
+Blend's mean pointwise bands are roughly 24\% wider. The
+whole-ECG bands are much wider because missing a single sharp
+voltage excursion counts as failure. The simultaneous event
+held for 885 Blend ECGs and 880 Gated ECGs. Predictive intervals
+address future voltage uncertainty for new ECGs under comparable
+conditions. Performance confidence intervals quantify precision
+in mean validation differences. Because fold~9 informed
+checkpoint selection, coverage here is exploratory. A formal
+assessment requires independent calibration and evaluation
+patients.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{\uqfig ecg30_prediction_bands.png}
+\caption{Nominal 90\% pointwise prediction bands for Blend and Gated
+on lead II of ECG 30, the lowest ECG ID in the evaluation subset.
+The dotted line marks the start of the forecast.}
+\label{fig:bands}
+\end{figure}
+
+Stankevi\v{c}i\=ut\=e et al.\ develop simultaneous conformal intervals
+for multi-horizon forecasts \cite{stankeviciute2021}. CopulaCPTS estimates
+dependence across forecast steps to improve joint-region efficiency
+\cite{sun2024}. The common-width maximum residual used here is a
+simultaneous benchmark. Comparing efficiency with published methods
+would require fitting those methods on the same ECG calibration
+patients and evaluating the same lead-by-time coverage event.
+
+\section{Conclusion and Limitations}
+
+For this fold and these frozen checkpoints, Blend is a defensible
+choice when locally aligned waveform and beat-template errors
+are primary. Gated is preferable for fixed-time voltage error,
+and the seasonal baseline alone achieved the lowest R-peak timing
+error. The training-neighbor analysis cannot distinguish
+memorization from effects of regular periodicity and smoothing
+on its own. The occlusion results explain local changes under
+a specified replacement rule. Their peak responses can be
+interpreted alongside measured waveform accuracy and coverage.
+
+The comparison uses one training seed, one model-selection fold,
+and fixed project-configured blend weights. It cannot establish
+independent test performance, the impact of patient conditioning,
+generalization to external devices or rhythms, or clinical utility.
+An independent evaluation with frozen weights could measure
+accuracy, coverage, and subgroup performance.
+
+\subsection{Reproducibility}
+
+{\raggedright
+Saved configurations and model weights are in
+\path{experiments/notebook-full/<model>/seed42/}.
+The two checkpoints used by Blend are
+\path{additive/seed42/model.pt} and
+\path{gated/seed42/model.pt} beneath that experiment directory.
+Validation metrics and lead checks are in
+\path{outputs/notebook-full/model_comparison/}.
+Run \path{python -m src.blend_report_analysis} and
+\path{python -m src.predictive_uq --models blend gated} with the
+argument \path{--config experiments/notebook-full/additive/seed42/config.yaml}
+to reproduce the new figures and analyses from prepared arrays
+and saved checkpoints. The CSV, NPZ, and JSON outputs record
+the occlusion matrices, patient split, metrics, and checkpoint
+fingerprints.\par}
+
+\begin{thebibliography}{16}
+\bibitem{wagner2020}
+P. Wagner \emph{et al.}, \textquotedblleft PTB-XL, a large publicly available
+electrocardiography dataset,\textquotedblright\ \emph{Sci. Data}, vol. 7,
+art. no. 154, 2020,
+doi: \href{https://doi.org/10.1038/s41597-020-0495-6}{10.1038/s41597-020-0495-6}.
+
+\bibitem{wagnerdataset}
+P. Wagner \emph{et al.}, \textquotedblleft PTB-XL, a large publicly available
+electrocardiography dataset,\textquotedblright\ PhysioNet, version 1.0.3, 2022,
+doi: \href{https://doi.org/10.13026/kfzx-aw45}{10.13026/kfzx-aw45}.
+
+\bibitem{bates1969}
+J. M. Bates and C. W. J. Granger,
+\textquotedblleft The combination of forecasts,\textquotedblright\
+\emph{Oper. Res. Quart.}, vol. 20, no. 4, pp. 451--468, 1969,
+doi: \href{https://doi.org/10.1057/jors.1969.103}{10.1057/jors.1969.103}.
+
+\bibitem{lai2018}
+G. Lai, W.-C. Chang, Y. Yang, and H. Liu,
+\textquotedblleft Modeling long- and short-term temporal patterns with deep neural networks,\textquotedblright\
+in \emph{Proc. SIGIR}, 2018, pp. 95--104,
+\href{https://arxiv.org/abs/1703.07015}{arXiv:1703.07015}.
+
+\bibitem{srivastava2015}
+R. K. Srivastava, K. Greff, and J. Schmidhuber,
+\textquotedblleft Highway networks,\textquotedblright\ 2015,
+\href{https://arxiv.org/abs/1505.00387}{arXiv:1505.00387}.
+
+\bibitem{meehan2020}
+C. Meehan, K. Chaudhuri, and S. Dasgupta,
+\textquotedblleft A three sample hypothesis test for evaluating generative models,\textquotedblright\
+in \emph{Proc. AISTATS}, PMLR, vol. 108, 2020, pp. 3546--3556.
+\href{https://proceedings.mlr.press/v108/meehan20a.html}{PMLR}.
+
+\bibitem{crabbe2021}
+J. Crabb\'e and M. van der Schaar,
+\textquotedblleft Explaining time series predictions with dynamic masks,\textquotedblright\
+in \emph{Proc. ICML}, PMLR, vol. 139, 2021, pp. 2166--2177.
+\href{https://proceedings.mlr.press/v139/crabbe21a.html}{PMLR}.
+
+\bibitem{kligfield2007}
+P. Kligfield \emph{et al.}, \textquotedblleft Recommendations for the standardization
+and interpretation of the electrocardiogram: Part I,\textquotedblright\
+\emph{J. Amer. Coll. Cardiol.}, vol. 49, no. 10, pp. 1109--1127, 2007,
+doi: \href{https://doi.org/10.1016/j.jacc.2007.01.024}{10.1016/j.jacc.2007.01.024}.
+
+\bibitem{jain2019}
+S. Jain and B. C. Wallace, \textquotedblleft Attention is not explanation,\textquotedblright\
+in \emph{Proc. NAACL-HLT}, 2019, pp. 3543--3556.
+\href{https://aclanthology.org/N19-1357/}{ACL Anthology}.
+
+\bibitem{angelopoulos2023}
+A. N. Angelopoulos and S. Bates, \textquotedblleft Conformal prediction: A gentle
+introduction,\textquotedblright\ \emph{Found. Trends Mach. Learn.}, vol. 16,
+no. 4, pp. 494--591, 2023.
+\href{https://arxiv.org/abs/2107.07511}{arXiv:2107.07511}.
+
+\bibitem{stankeviciute2021}
+K. Stankevi\v{c}i\=ut\=e, A. M. Alaa, and M. van der Schaar,
+\textquotedblleft Conformal time-series forecasting,\textquotedblright\
+in \emph{Adv. Neural Inf. Process. Syst.}, vol. 34, 2021.
+\href{https://papers.neurips.cc/paper_files/paper/2021/hash/312f1ba2a72318edaaa995a67835fad5-Abstract.html}{NeurIPS}.
+
+\bibitem{sun2024}
+S. Sun and R. Yu, \textquotedblleft Copula conformal prediction for multi-step time series
+forecasting,\textquotedblright\ in \emph{Proc. ICLR}, 2024.
+\href{https://arxiv.org/abs/2212.03281}{arXiv:2212.03281}.
+
+\bibitem{hooi2017}
+B. Hooi, S. Liu, A. Smailagic, and C. Faloutsos,
+\textquotedblleft BEATLEX: Summarizing and forecasting time series with patterns,\textquotedblright\
+in \emph{Proc. ECML PKDD}, 2017, pp. 3--19,
+doi: \href{https://doi.org/10.1007/978-3-319-71246-8_1}{10.1007/978-3-319-71246-8\_1}.
+
+\bibitem{zhang2026}
+C. Zhang \emph{et al.},
+\textquotedblleft When2What: A timing-conditioned framework for long-horizon forecasting
+of continuous cardiovascular waveforms,\textquotedblright\ 2026,
+\href{https://arxiv.org/abs/2611.08993}{arXiv:2611.08993}.
+\end{thebibliography}
+
+\clearpage
+\onecolumn
+\appendices
+\section{All Leads and All Four Validation Patients}
+
+\begin{figure}[!h]
+\centering
+\includegraphics[width=\linewidth,height=.82\textheight,keepaspectratio]{\blendfig blend_four_patients.pdf}
+\caption{Blend forecasts on all 12 leads for four validation patients.
+Columns follow the training-similarity selection in the text, from
+the closest example at left to the 90th-percentile example at right.
+Rows share a voltage scale across the four patients. The final second
+of ECG history is gray, the recorded 2.9\,s future is black, and Blend
+is blue. Dotted lines indicate the 7.0\,s forecast boundary.}
+\label{fig:combined}
+\end{figure}
+
+\clearpage
+\section{Individual Forecasts}
+
+Each panel shows the last second of observed history in gray, the
+measured future in black, and Blend as a dashed blue trace. The red
+dotted line marks the forecast boundary at 7.0\,s. Voltage axes are
+scaled separately for each lead.
+
+\begin{figure}[!h]
+\centering
+\includegraphics[width=\linewidth,height=.39\textheight,keepaspectratio]{\memfig all_lead_forecasts/forecast_ecg11225.png}
+\caption{ECG 11225. The closest training-future example in the
+one-ECG-per-patient selection has Blend MAE of 0.05097\,mV.}
+\label{fig:11225}
+\end{figure}
+
+\begin{figure}[!h]
+\centering
+\includegraphics[width=\linewidth,height=.39\textheight,keepaspectratio]{\memfig all_lead_forecasts/forecast_ecg406.png}
+\caption{ECG 406. The 25th-percentile training-future distance
+example has Blend MAE of 0.10448\,mV.}
+\label{fig:406}
+\end{figure}
+
+\clearpage
+\begin{figure}[!h]
+\centering
+\includegraphics[width=\linewidth,height=.39\textheight,keepaspectratio]{\memfig all_lead_forecasts/forecast_ecg4485.png}
+\caption{ECG 4485. The median training-future distance example has
+Blend MAE of 0.12929\,mV.}
+\label{fig:4485}
+\end{figure}
+
+\begin{figure}[!h]
+\centering
+\includegraphics[width=\linewidth,height=.39\textheight,keepaspectratio]{\memfig all_lead_forecasts/forecast_ecg849.png}
+\caption{ECG 849. The 90th-percentile training-future distance
+example has Blend MAE of 0.11126\,mV.}
+\label{fig:849}
+\end{figure}
+\end{document}

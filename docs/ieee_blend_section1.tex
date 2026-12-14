@@ -1,0 +1,89 @@
+% Section I of ieee_blend_report.tex. Compile the main report from the repo root.
+\section{Blend Forecasting of 12-Lead ECG}
+\label{sec:blend-forecasting}
+
+Blend forecasts the next 2.9\,s of all 12 ECG leads from 7.0\,s of
+observed signal sampled at 100\,Hz. We evaluated the model on
+2,179 ECGs from 1,938 patients in PTB-XL validation fold~9, with
+patient-disjoint training on folds~1--8 \cite{wagner2020,wagnerdataset}.
+We selected Blend for its lower waveform-alignment and beat-template
+errors in the saved comparison.
+
+\subsection{Seasonal baseline and neural corrections}
+
+The seasonal baseline, \sn{}, estimates the cardiac cycle length
+from the observed ECG. It uses autocorrelation of first differences
+across the leads, with the detected lead-II R--R intervals guiding
+the lag search when available. It then aligns and averages up to
+four recent cycles, restores the mean voltage of the latest cycle,
+and repeats the resulting waveform into the future. Let $b$ denote
+this $290\times12$ baseline forecast in millivolts.
+
+Blend has two separately trained CNN--LSTM members. In each member,
+two 64-channel temporal convolutions with kernel size 7 and stride 2
+reduce 700 history samples to 175 time steps. A two-layer LSTM with
+128 hidden units per layer encodes the resulting sequence. A linear
+output head maps the final hidden state to a correction for each
+future time and lead. Let $c_A$ and $c_G$ be the two correction
+matrices. The Gated member also uses a sigmoid output head to produce
+a gate $g$ between zero and one for each element of $b$. The
+Additive, Gated, and Blend forecasts are
+\begin{align}
+  \widehat y_A &= b+c_A, \label{eq:s1-additive}\\
+  \widehat y_G &= g\odot b+c_G, \label{eq:s1-gated}\\
+  \widehat y_B &= 0.9\widehat y_A+0.1\widehat y_G,
+  \label{eq:s1-blend}
+\end{align}
+where $\odot$ denotes elementwise multiplication. Both members were
+trained with pointwise L1 loss. Blend uses the saved Additive checkpoint
+from epoch 62 and the saved Gated checkpoint from epoch 42. The weights
+in \eqref{eq:s1-blend} are fixed.
+
+The weighted combination follows the principle of Bates and
+Granger \cite{bates1969}. LSTNet combines a convolutional and recurrent
+predictor with a simpler autoregressive term \cite{lai2018}. The
+corresponding simpler term in our model is the repeated-cycle ECG
+forecast. The learned gate follows the idea of regulating a carry
+path in Highway Networks \cite{srivastava2015}. Here that path carries
+the seasonal forecast into the Gated output.
+
+\subsection{Validation performance}
+
+For ECG $i$, pointwise mean absolute error (MAE) is the mean
+absolute voltage difference across 290 future samples and 12 leads,
+\begin{equation}
+ \mathrm{MAE}_i=\frac{1}{290\cdot12}
+ \sum_{t=1}^{290}\sum_{\ell=1}^{12}
+ \bigl|y_{i,t,\ell}-\widehat y_{i,t,\ell}\bigr|.
+ \label{eq:s1-mae}
+\end{equation}
+Banded dynamic time warping (DTW) allows local time shifts up to
+100\,ms when comparing waveforms. Beat-template MAE compares
+median beat waveforms aligned on detected lead-II R peaks. The
+patient-macro scores average recordings within each patient first,
+then weight patients equally.
+
+\begin{table}[!t]
+\centering
+\caption{Fold-9 patient-macro validation errors in mV. Beat-template
+MAE includes 1,927 patients with usable reference templates.
+The other metrics include 1,938 patients.}
+\label{tab:s1-blend-metrics}
+\begin{tabular}{lrr}
+\toprule
+Metric & Blend & Gated \\
+\midrule
+Pointwise MAE & 0.09857 & \textbf{0.08647} \\
+Banded DTW error & \textbf{0.05767} & 0.06759 \\
+Beat-template MAE & \textbf{0.06363} & 0.08899 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Blend had lower errors for locally aligned waveforms and median beat
+shape. Gated had lower error at the original sample times
+(Table~\ref{tab:s1-blend-metrics}). The four individual forecasts in
+Figs.~\ref{fig:11225}--\ref{fig:849} show how agreement between the
+measured future and Blend varies across patients and leads.
+
+The training-waveform checks are discussed in Section~\ref{sec:memorization}.

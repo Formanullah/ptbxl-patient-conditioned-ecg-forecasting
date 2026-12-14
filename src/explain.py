@@ -1,4 +1,4 @@
-"""Explain saved CNN-LSTM and Transformer validation forecasts."""
+"""Explain saved validation forecasts with temporal occlusion or native attention."""
 
 from __future__ import annotations
 
@@ -13,12 +13,15 @@ import numpy as np
 import pandas as pd
 import torch
 
+from src.baselines import sn4 as repeat_four_cycles
 from src.config import DEFAULT_CONFIG, load_config
 from src.ecg_loader import FS, LEADS, Split, load_split
 from src.forecaster import checkpoints, load_model
 from src.train import pick_device
 
 MASK_SAMPLES = FS // 10
+OCCLUSION_MODELS = ("cnn_lstm", "additive")
+ATTENTION_MODELS = ("transformer", "patchtst_independent", "tft_temporal")
 
 
 def ensemble(models, history, sn4):
@@ -34,12 +37,21 @@ def training_lead_mean(history, chunk_size=128):
 
 
 @torch.inference_mode()
-def temporal_occlusion(models, history, sn4, target, lead_mean, batch_size):
+def temporal_occlusion(models, history, sn4, target, lead_mean, batch_size, *, rebuild_sn4=False):
     """Return forecast change and signed change in MAE, in mV, for each mask."""
     steps, leads = history.shape
     if steps % MASK_SAMPLES:
         raise ValueError("The history must contain whole 100 ms windows.")
     masks = [(lead, start) for lead in range(leads) for start in range(0, steps, MASK_SAMPLES)]
+    if rebuild_sn4:
+        original_sn4 = repeat_four_cycles(history.cpu().numpy(), len(target))
+        np.testing.assert_allclose(
+            original_sn4,
+            sn4.cpu().numpy(),
+            atol=1e-6,
+            rtol=1e-5,
+            err_msg="Recomputed sn4 differs from the prepared baseline for the original ECG.",
+        )
     original = ensemble(models, history[None], sn4[None])[0]
     original_mae = (original - target).abs().mean()
     changes, errors = [], []
@@ -51,7 +63,12 @@ def temporal_occlusion(models, history, sn4, target, lead_mean, batch_size):
                 history[start - MASK_SAMPLES : start, lead].mean() if start else lead_mean[lead]
             )
             modified[i, start : start + MASK_SAMPLES, lead] = replacement
-        forecast = ensemble(models, modified, sn4.expand(len(group), -1, -1))
+        baseline = sn4.expand(len(group), -1, -1)
+        if rebuild_sn4:
+            baseline = sn4.new_tensor(
+                np.stack([repeat_four_cycles(x, len(target)) for x in modified.cpu().numpy()])
+            )
+        forecast = ensemble(models, modified, baseline)
         changes.append((forecast - original).abs().mean(dim=(1, 2)))
         errors.append((forecast - target).abs().mean(dim=(1, 2)) - original_mae)
     shape = (leads, steps // MASK_SAMPLES)
@@ -63,8 +80,8 @@ def temporal_occlusion(models, history, sn4, target, lead_mean, batch_size):
 
 
 @torch.inference_mode()
-def transformer_cross_attention(model, history, sn4):
-    """Return the normal forecast and decoder weights as [layer, head, future, history]."""
+def capture_attention(model, history, sn4, attention_modules):
+    """Capture native weights by layer and verify that capture preserves the forecast."""
     original = model(history[None], sn4[None])
     weights = []
 
@@ -72,12 +89,10 @@ def transformer_cross_attention(model, history, sn4):
         return args, {**kwargs, "need_weights": True, "average_attn_weights": False}
 
     def collect_weights(module, args, result):
-        weights.append(result[1][0].cpu())
+        weights.append(result[1].cpu())
 
-    layers = model.transformer.decoder.layers
     with ExitStack() as cleanup:
-        for layer in layers:
-            attn = layer.multihead_attn
+        for attn in attention_modules:
             cleanup.callback(
                 attn.register_forward_pre_hook(request_weights, with_kwargs=True).remove
             )
@@ -85,17 +100,40 @@ def transformer_cross_attention(model, history, sn4):
         captured_forecast = model(history[None], sn4[None])
 
     torch.testing.assert_close(captured_forecast, original, rtol=1e-4, atol=1e-5)
+    if len(weights) != len(attention_modules):
+        raise RuntimeError("The attention hooks did not capture every requested layer.")
     matrix = torch.stack(weights)
+    torch.testing.assert_close(matrix.sum(-1), torch.ones_like(matrix[..., 0]))
+    return original[0].cpu().numpy(), matrix.numpy()
+
+
+def transformer_cross_attention(model, history, sn4):
+    """Return the normal forecast and decoder weights as [layer, head, future, history]."""
+    layers = [layer.multihead_attn for layer in model.transformer.decoder.layers]
+    original, matrix = capture_attention(model, history, sn4, layers)
+    matrix = matrix[:, 0]
     expected = (
         len(layers),
-        layers[0].multihead_attn.num_heads,
+        layers[0].num_heads,
         model.horizon // model.token,
         len(history) // model.token,
     )
     if tuple(matrix.shape) != expected:
         raise RuntimeError(f"Expected attention shape {expected}, got {tuple(matrix.shape)}.")
-    torch.testing.assert_close(matrix.sum(-1), torch.ones_like(matrix[..., 0]))
-    return original[0].cpu().numpy(), matrix.numpy()
+    return original, matrix
+
+
+def encoder_self_attention(model, history, sn4, *, per_lead):
+    """Return [layer, item, head, query, key] weights from encoder self-attention."""
+    encoder = model.encoder if per_lead else model.attention
+    layers = [layer.self_attn for layer in encoder.layers]
+    original, matrix = capture_attention(model, history, sn4, layers)
+    items = model.input_size if per_lead else 1
+    tokens = model.num_patches if per_lead else len(history)
+    expected = (len(layers), items, layers[0].num_heads, tokens, tokens)
+    if matrix.shape != expected:
+        raise RuntimeError(f"Expected attention shape {expected}, got {matrix.shape}.")
+    return original, matrix
 
 
 def save_heatmap(matrix, path, title, *, token, y_axis, colorbar, history_seconds, future_seconds):
@@ -114,6 +152,39 @@ def save_heatmap(matrix, path, title, *, token, y_axis, colorbar, history_second
         ax.set(yticks=np.arange(len(LEADS)), yticklabels=LEADS, ylabel="Masked input lead")
     else:
         ax.set(ylabel="Forecast time in recording (s)")
+    fig.savefig(path, dpi=180)
+    plt.close(fig)
+
+
+def save_encoder_heatmap(matrix, starts, path, title, per_lead):
+    """Plot final-layer attention between observed patches or samples."""
+    fig, grid = plt.subplots(
+        3 if per_lead else 1,
+        4 if per_lead else 1,
+        squeeze=False,
+        figsize=(11, 8) if per_lead else (8, 6),
+        layout="constrained",
+        sharex=True,
+        sharey=True,
+    )
+    labels = LEADS if per_lead else ("",)
+    step = (starts[1] - starts[0]) if len(starts) > 1 else 1
+    bounds = (starts[0] / FS, (starts[-1] + step) / FS)
+    for ax, label, values in zip(grid.flat, labels, matrix, strict=True):
+        heat = ax.imshow(
+            values,
+            interpolation="nearest",
+            aspect="auto",
+            cmap="magma",
+            vmin=0,
+            vmax=matrix.max(),
+            extent=(*bounds, *bounds[::-1]),
+        )
+        ax.set_title(label)
+    fig.supxlabel("History key start (s)")
+    fig.supylabel("History query start (s)")
+    fig.suptitle(title)
+    fig.colorbar(heat, ax=grid, label="Self-attention weight")
     fig.savefig(path, dpi=180)
     plt.close(fig)
 
@@ -157,9 +228,10 @@ def explain_record(
     )
     duration = len(history) / FS
     info = {"ecg_id": ecg_id, "patient_id": int(meta.patient_id)}
-    if name == "cnn_lstm":
+    if name in OCCLUSION_MODELS:
+        additive = name == "additive"
         original, change, delta_mae = temporal_occlusion(
-            models, history, sn4, target, lead_mean, batch_size
+            models, history, sn4, target, lead_mean, batch_size, rebuild_sn4=additive
         )
         lead, window = np.unravel_index(change.argmax(), change.shape)
         start = window * MASK_SAMPLES
@@ -176,6 +248,7 @@ def explain_record(
             delta_mae_mV=delta_mae,
             start_sample=np.arange(change.shape[1]) * MASK_SAMPLES,
             leads=np.array(LEADS),
+            recomputed_sn4=additive,
         )
         chart = dict(
             matrix=change,
@@ -184,7 +257,12 @@ def explain_record(
             colorbar="Mean absolute forecast change (mV)",
             future_seconds=None,
         )
-    else:
+        heading = (
+            "Additive temporal occlusion (sn4 recomputed)"
+            if additive
+            else "CNN-LSTM temporal occlusion"
+        )
+    elif name == "transformer":
         results = [transformer_cross_attention(model, history, sn4) for model in models]
         original = np.mean([result[0] for result in results], axis=0)
         weights = np.stack([result[1] for result in results])
@@ -207,6 +285,29 @@ def explain_record(
             colorbar="Cross-attention weight",
             future_seconds=future,
         )
+        heading = "Transformer decoder cross-attention (final layer, mean over heads)"
+    else:
+        per_lead = name == "patchtst_independent"
+        results = [
+            encoder_self_attention(model, history, sn4, per_lead=per_lead) for model in models
+        ]
+        original = np.mean([result[0] for result in results], axis=0)
+        weights = np.stack([result[1] for result in results])
+        change = weights[:, -1].mean(axis=(0, 2))
+        token = models[0].patch_len if per_lead else 1
+        stride = models[0].stride if per_lead else 1
+        starts = np.arange(change.shape[-1]) * stride
+        recent = starts + token / 2 >= len(history) - FS
+        info["attention_share_last_second"] = float(change[..., recent].sum(-1).mean())
+        arrays = dict(
+            self_attention=weights,
+            final_layer_mean_attention=change,
+            attention_items=np.array(LEADS if per_lead else ["joint_12_leads"]),
+            history_start_sample=starts,
+            history_stop_sample=starts + token,
+        )
+        model_label = "PatchTST" if per_lead else "TFT Temporal"
+        heading = f"{model_label} encoder self-attention (final layer, mean over heads)"
 
     actual = target.cpu().numpy()
     info["mae_mV"] = verify_mae(original, actual, ecg_id, scores)
@@ -219,24 +320,19 @@ def explain_record(
         checkpoint_paths=np.array([str(path) for path in paths]),
     )
     if plot:
-        save_heatmap(
-            path=out / f"ecg{ecg_id}.png",
-            title=f"Validation ECG {ecg_id} — "
-            + (
-                "CNN-LSTM temporal occlusion"
-                if name == "cnn_lstm"
-                else "Transformer decoder cross-attention (final layer, mean over heads)"
-            ),
-            history_seconds=duration,
-            **chart,
-        )
+        path = out / f"ecg{ecg_id}.png"
+        title = f"Validation ECG {ecg_id} — {heading}"
+        if name in ("patchtst_independent", "tft_temporal"):
+            save_encoder_heatmap(change, starts, path, title, per_lead)
+        else:
+            save_heatmap(path=path, title=title, history_seconds=duration, **chart)
     return info
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default=DEFAULT_CONFIG)
-    parser.add_argument("--model", required=True, choices=["cnn_lstm", "transformer"])
+    parser.add_argument("--model", required=True, choices=OCCLUSION_MODELS + ATTENTION_MODELS)
     records = parser.add_mutually_exclusive_group()
     records.add_argument("--ecg-ids", nargs="+", type=int)
     records.add_argument("--patients", type=int, help="sample whole validation patients")
@@ -253,7 +349,7 @@ def main():
     split = load_split(cfg.data.prepared_dir, "val")
     selected = pick_records(split, args.ecg_ids, args.patients, args.seed)
     lead_mean = None
-    if args.model == "cnn_lstm":
+    if args.model in OCCLUSION_MODELS:
         train = load_split(cfg.data.prepared_dir, "train")
         lead_mean = torch.tensor(training_lead_mean(train.history), device=device)
     score_path = cfg.outputs_dir / "val" / args.model / "per_record.csv"
@@ -281,7 +377,9 @@ def main():
         )
     summary = pd.DataFrame(rows)
     summary.to_csv(out / "per_record.csv", index=False)
-    measure = "peak_in_final_100ms" if args.model == "cnn_lstm" else "attention_share_last_second"
+    measure = (
+        "peak_in_final_100ms" if args.model in OCCLUSION_MODELS else "attention_share_last_second"
+    )
     patients = summary.groupby("patient_id").agg(
         ecgs=("ecg_id", "size"), mean_mae_mV=("mae_mV", "mean")
     )

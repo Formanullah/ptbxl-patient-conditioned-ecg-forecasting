@@ -1,0 +1,75 @@
+% Report fragment. Requires graphicx and booktabs.
+% The figure path is relative to the repository root. Adjust it for your main document.
+\subsection{Predictive uncertainty for ECG waveform forecasts}
+\label{sec:predictive-uq}
+
+We applied split conformal prediction to the frozen Additive and Transformer
+checkpoints for the 12-lead ECG task. Each forecast covers 290 samples at
+100\,Hz (2.9\,s). We selected the lowest ECG ID for each of the 1,938
+validation patients and assigned patients, with a fixed seed of 42, to
+969 calibration and 969 evaluation cases. Both models used the same cases.
+Fold~9 informed checkpoint selection, so this assessment is exploratory.
+Its empirical coverage describes this evaluation subset. A formal test of
+coverage requires a cohort independent of training and model selection.
+
+For a nominal coverage of $1-\alpha=0.90$, we calculated the absolute
+voltage residual $e_{i,t,\ell}=|y_{i,t,\ell}-\hat{y}_{i,t,\ell}|$ for each
+calibration ECG $i$, future sample $t$, and lead $\ell$. The pointwise
+half-width $q_{t,\ell}$ was the
+$\lceil(n+1)(1-\alpha)\rceil$-th smallest residual at each coordinate,
+where $n=969$. We also calibrated a simultaneous band by applying the same
+order statistic to $\max_{t,\ell}e_{i,t,\ell}$ for each ECG. Each band is
+centered on the model forecast and extends by the corresponding half-width
+in either direction. Pointwise coverage is the fraction of evaluated
+coordinates inside their bands. Whole-waveform coverage is the fraction
+of evaluation ECGs with all $290\times12$ values inside their simultaneous
+bands. We report full widths in millivolts.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Model & \multicolumn{2}{c}{Pointwise} & \multicolumn{2}{c}{Whole waveform} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+ & Coverage & Mean width (mV) & Coverage & Width (mV) \\
+\midrule
+Additive    & 90.06\% & 0.480 & 91.64\% & 5.677 \\
+Transformer & 90.06\% & 0.375 & 90.51\% & 5.628 \\
+\bottomrule
+\end{tabular}
+\caption{Exploratory fold-9 prediction bands at 90\% nominal coverage,
+evaluated on 969 patients. The simultaneous bands covered 888 ECGs for
+Additive and 877 for Transformer.}
+\label{tab:predictive-uq}
+\end{table}
+
+At comparable pointwise coverage, Transformer used bands about 22\% narrower
+on average. Additive's better beat-timing error in the original validation
+comparison therefore did not translate into narrower pointwise voltage bands.
+Both models needed wider pointwise bands later in the forecast. Additive's
+mean width increased from 0.415\,mV in the first second to 0.544\,mV in the
+final 0.9\,s, and Transformer's increased from 0.326 to 0.424\,mV.
+Whole-waveform bands were wider for both models because each calibration
+score captured the single largest error across all leads and future samples.
+A narrow pointwise band can still miss a sharp peak, as illustrated in
+Figure~\ref{fig:predictive-uq}. These prediction bands describe uncertainty
+in future voltage. Confidence intervals on mean MAE or model differences
+describe sampling uncertainty in an aggregate performance estimate.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{outputs/notebook-full/uq/exploratory_val/seed42_alpha0.1/ecg30_prediction_bands.png}
+\caption{ECG 30, lead II. The dashed line marks the forecast boundary.
+Shaded areas show the 90\% nominal pointwise prediction bands for Additive
+and Transformer. The example is the lowest ECG ID in the evaluation subset.}
+\label{fig:predictive-uq}
+\end{figure}
+
+% Optional literature connection. Add matching entries to the main bibliography
+% before including this paragraph:
+% Split conformal prediction offers a post-hoc calibration procedure for
+% fixed predictors \cite{angelopoulos2023conformal}. Related multi-step work
+% considers simultaneous coverage over dependent forecast horizons
+% \cite{stankeviciute2021conformal,sun2024copula}. Compare interval widths
+% only at a common coverage target and evaluation protocol.

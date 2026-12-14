@@ -1,0 +1,295 @@
+% From the repository root, run pdflatex twice on this file to resolve references.
+% The graphics paths also support running pdflatex from docs/.
+% See ieee_blend_report.tex for the integrated IEEE report on Blend,
+% including the Blend-specific occlusion, prediction bands, and memorization audit.
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=23mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,booktabs,graphicx,microtype}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{./}{../}}
+
+\title{Explainability and Predictive Uncertainty in PTB-XL ECG Forecasting}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Forecasting task and model choice}
+
+We forecast the next 2.9 seconds of a 12-lead ECG from its first 7.0 seconds
+at 100\,Hz. The current \texttt{notebook-full} run uses PTB-XL folds 1--8
+for training and fold 9 for checkpoint selection and validation
+\cite{wagner2020}. The Additive model combines \texttt{sn4}, a baseline
+that repeats recent cardiac cycles, with a learned CNN--LSTM correction.
+The encoder--decoder Transformer forms history tokens from consecutive
+100\,ms segments containing all 12 leads and uses one learned query for each
+future token. Both models receive ECG history as their source of information.
+The experiment does not estimate the effect of demographic or patient-history
+conditioning.
+
+\begin{table}[htbp]
+\centering
+\begin{tabular}{lrr}
+\toprule
+Patient-macro validation metric & Additive & Transformer \\
+\midrule
+Pointwise MAE (mV) & 0.10138 & \textbf{0.08849} \\
+DTW MAE (mV) & \textbf{0.05822} & 0.07699 \\
+Beat-template MAE (mV) & \textbf{0.06406} & 0.13242 \\
+Beat-timing error (ms) & \textbf{89.6} & 245.6 \\
+\bottomrule
+\end{tabular}
+\caption{Point forecast performance on 2,179 ECGs from 1,938 validation
+patients. Lower values are preferred. Patient-macro averages give each
+patient equal weight after averaging their available recordings.}
+\label{tab:point-performance}
+\end{table}
+
+Additive better preserved beat timing and waveform shape in this experiment.
+Transformer had lower pointwise voltage error. Pointwise MAE compares
+samples at their recorded times. Dynamic time warping (DTW) allows local
+time alignment, and beat-template MAE compares median beat shapes aligned
+to detected R peaks. The timing metric measures the distance between
+detected predicted and recorded R peaks on lead II, with errors capped at
+300\,ms. These metrics capture different aspects of forecast quality and
+explain why the model ranking depends on the objective.
+
+\section{Explainability results and ECG interpretation}
+
+\paragraph{Additive temporal occlusion.}
+We masked one 100\,ms window on one input lead at a time, for
+$70\times12=840$ interventions. Each replacement used the mean of the
+preceding 100\,ms on the same lead. The first interval used that lead's
+training-history mean. We recomputed both the \texttt{sn4} baseline and the
+learned correction from the masked waveform. For input lead $\ell$ and
+window $w$, the forecast sensitivity was
+\[
+ S_{\ell,w}=\frac{1}{290\cdot12}
+ \sum_{t=1}^{290}\sum_{j=1}^{12}
+ \left|\widehat y^{(\ell,w)}_{t,j}-\widehat y_{t,j}\right|.
+\]
+For ECG 553, the largest response occurred on V6 at 6.90--7.00\,s.
+The mask changed the forecast by 0.01122\,mV on average across the
+predicted waveform and increased pointwise MAE against the actual future
+by 0.00356\,mV. This is the response of the full Additive forecast. A
+component-level comparison would require measuring \texttt{sn4} and the
+CNN--LSTM correction separately.
+
+\paragraph{Transformer decoder cross-attention.}
+For a future-token query $q_i$ and a history-token key $k_j$, the attention
+weight of one head is
+\[
+ A_{ij}=\operatorname{softmax}_j
+        \left(\frac{q_i^{\mathsf T}k_j}{\sqrt{d_k}}\right).
+\]
+We plot the final decoder layer averaged across its eight heads. It connects
+29 future tokens to 70 history tokens. On ECG 553, the last second of
+observed history received 21.6\% of the attention averaged across future
+tokens. For individual future tokens, this share ranged from 8.6\% to
+56.3\%. The weights show how the decoder distributed attention over
+encoded history and resolve time at the joint 12-lead token level.
+The Additive mask measures a change in forecast voltage under a specific
+intervention. These measures have different units and support different
+interpretations.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=.94\linewidth]{outputs/notebook-full/explainability/val/additive/ecg553.png}
+
+\smallskip
+\includegraphics[width=.94\linewidth]{outputs/notebook-full/explainability/val/transformer/ecg553.png}
+\caption{Local explanations for validation ECG 553. The upper panel shows
+how masking an input lead and interval changes the Additive forecast in mV.
+The lower panel shows dimensionless Transformer decoder cross-attention
+weights from future tokens to observed history tokens.}
+\label{fig:ecg-explanation}
+\end{figure}
+
+\paragraph{Connection to ECG domain knowledge.}
+V6 is a lateral precordial lead, so its waveform reflects the chest
+electrode's view of cardiac electrical activity \cite{kligfield2007}.
+The last automatically detected R peak in V6 was at approximately
+6.70\,s on this ECG. The most sensitive V6 interval followed that peak.
+The sensitivity map therefore supports a local dependence near the
+forecast boundary. The repeated-cycle baseline uses recent cycle timing
+and levels, so changing the end of the history can plausibly affect the
+forecast through that pathway as well as through the learned correction.
+Confirming the role of a particular ECG feature would require marking
+waveform landmarks and comparing masked windows on a patient-level
+sample. A single record provides no estimate of how often V6 is the
+strongest lead or how these patterns vary across rhythms.
+
+\section{Comparison with explainability and forecasting literature}
+
+Crabb\'e and van der Schaar's Dynamask shares the idea of testing a
+time-series model with input perturbations \cite{crabbe2021}. Dynamask
+learns an instance-specific mask. Our fixed windows make the results
+easy to read on a common time grid, with conclusions tied to the
+replacement rule and 100\,ms resolution. Jain and Wallace found that
+attention weights can disagree with perturbation-based importance in
+their language-model experiments \cite{jain2019}. That finding motivates
+a separate perturbation check of whether high-attention ECG tokens
+produce larger forecast changes under masking.
+
+Zhang et al. separate beat timing from beat morphology in their recent
+cardiovascular waveform forecasting preprint \cite{zhang2026}. Our
+observed trade-off between pointwise voltage error and beat timing
+supports reporting both kinds of metrics. Their study uses intraoperative
+signals and substantially longer windows, so the comparison concerns
+the interpretation of forecast quality. PatchTST offers a related
+architecture with independent lead-wise patch processing
+\cite{nie2023}. The current report uses Additive and Transformer as its
+measured comparison. PatchTST remains an architectural reference because
+its trained checkpoint was unavailable for a matched explainability run.
+
+\section{What the confidence intervals indicate}
+
+We paired the two models' validation errors by patient and computed
+percentile intervals from 5,000 patient bootstrap resamples. Additive's
+mean beat-timing error was 155.9\,ms lower than Transformer's
+(95\% confidence interval for the reduction, 151.6--160.1\,ms).
+Transformer's mean pointwise MAE was 0.01289\,mV lower
+(95\% confidence interval for the reduction, 0.01112--0.01456\,mV).
+These intervals describe the precision of the average differences for
+the fixed checkpoints under patient resampling. A 95\% confidence
+procedure aims to cover the underlying average difference in 95\% of
+repeated samples under its assumptions. The estimates concern the
+evaluated patient population and do not capture variation across
+retrained checkpoints.
+
+A prediction band addresses future voltage for an individual forecast.
+A pointwise 90\% band targets coverage of a specified lead and future
+time across comparable cases. A simultaneous 90\% band targets coverage
+of all 3,480 future voltages of one ECG together.
+
+\section{Predictive UQ results and insights}
+
+We selected the lowest ECG ID from each of the 1,938 validation patients
+and assigned patients to 969 calibration cases and 969 evaluation cases
+using seed 42. The models were frozen, and both used the same patients
+in each group. Our split-conformal calibration uses the absolute residual
+$e_{i,t,\ell}=|y_{i,t,\ell}-\widehat y_{i,t,\ell}|$. For nominal coverage
+$1-\alpha=0.90$, the pointwise half-width $q_{t,\ell}$ is the
+$\lceil(n+1)(1-\alpha)\rceil$-th smallest calibration residual for that
+time and lead. The simultaneous half-width uses the same order statistic
+on $\max_{t,\ell}e_{i,t,\ell}$, one maximum per calibration ECG.
+Each prediction band is centered on the corresponding point forecast.
+All widths below are full widths in millivolts.
+
+\begin{table}[htbp]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\toprule
+ & \multicolumn{2}{c}{Pointwise} & \multicolumn{2}{c}{Whole waveform} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Model & Coverage & Mean width (mV) & Coverage & Width (mV) \\
+\midrule
+Additive & 90.06\% & 0.480 & 91.64\% & 5.677 \\
+Transformer & 90.06\% & 0.375 & 90.51\% & 5.628 \\
+\bottomrule
+\end{tabular}
+\caption{Exploratory 90\% prediction bands on 969 fold-9 evaluation
+patients. Whole-waveform coverage corresponds to 888 ECGs for Additive
+and 877 for Transformer.}
+\label{tab:uq-performance}
+\end{table}
+
+At nearly identical pointwise coverage, Transformer used about 22\%
+narrower bands. Additive's better beat timing therefore coexisted with
+greater voltage uncertainty at fixed future coordinates. Mean pointwise
+width grew with forecast time. From the first second to the final
+0.9\,s it increased from 0.415 to 0.544\,mV for Additive and from 0.326
+to 0.424\,mV for Transformer. Lead V3 required the widest mean
+pointwise band for both models, at 0.799 and 0.648\,mV respectively.
+The much wider simultaneous bands reflect the requirement to cover the
+largest residual anywhere in the 12-lead forecast. Figure~\ref{fig:uq-example}
+illustrates how individual sharp peaks can fall outside a pointwise band
+even when average coverage across the cohort is close to nominal.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=.91\linewidth]{outputs/notebook-full/uq/exploratory_val/seed42_alpha0.1/ecg30_prediction_bands.png}
+\caption{Pointwise 90\% prediction bands for lead II of ECG 30, the
+lowest ECG ID in the evaluation subset. The dashed line marks the
+boundary between observed history and future voltage.}
+\label{fig:uq-example}
+\end{figure}
+
+\paragraph{Comparison with published UQ methods.}
+Split conformal calibration can be applied to fixed predictors
+\cite{angelopoulos2023}. Stankevi\v{c}i\=ut\=e et al. calibrate
+multi-horizon forecasts with an explicit target for simultaneous coverage
+\cite{stankeviciute2021}. Sun and Yu's CopulaCPTS models dependence across
+forecast steps to obtain more efficient joint regions
+\cite{sun2024}. Our maximum-residual calibration provides a simpler
+simultaneous benchmark, with a common voltage width across all leads
+and times. Its broad intervals show the cost of using a single width to
+cover all coordinates. A numerical comparison with published methods
+would require running them on the same patient split with the same
+coverage event and level. The present coverage estimates are exploratory
+because fold~9 informed checkpoint selection. An independent calibration
+and evaluation cohort is needed for a formal assessment.
+
+\begin{thebibliography}{9}
+\small
+\bibitem{wagner2020}
+Wagner, P., et al. (2020).
+PTB-XL, a large publicly available electrocardiography dataset.
+\emph{Scientific Data}, 7, 154.
+\url{https://doi.org/10.1038/s41597-020-0495-6}.
+
+\bibitem{kligfield2007}
+Kligfield, P., et al. (2007).
+Recommendations for the standardization and interpretation of the
+electrocardiogram: Part I.
+\emph{Journal of the American College of Cardiology}, 49(10), 1109--1127.
+\url{https://doi.org/10.1016/j.jacc.2007.01.024}.
+
+\bibitem{crabbe2021}
+Crabb\'e, J., and van der Schaar, M. (2021).
+Explaining time series predictions with dynamic masks.
+\emph{ICML}.
+\url{https://proceedings.mlr.press/v139/crabbe21a.html}.
+
+\bibitem{jain2019}
+Jain, S., and Wallace, B.~C. (2019).
+Attention is not explanation.
+\emph{NAACL-HLT}.
+\url{https://aclanthology.org/N19-1357/}.
+
+\bibitem{zhang2026}
+Zhang, C., et al. (2026).
+When2What: A timing-conditioned framework for long-horizon forecasting of
+continuous cardiovascular waveforms.
+\emph{arXiv preprint}.
+\url{https://arxiv.org/abs/2611.08993}.
+
+\bibitem{nie2023}
+Nie, Y., Nguyen, N.~H., Sinthong, P., and Kalagnanam, J. (2023).
+A time series is worth 64 words: Long-term forecasting with Transformers.
+\emph{ICLR}.
+\url{https://arxiv.org/abs/2211.14730}.
+
+\bibitem{angelopoulos2023}
+Angelopoulos, A.~N., and Bates, S. (2023).
+Conformal prediction: A gentle introduction.
+\emph{Foundations and Trends in Machine Learning}, 16(4), 494--591.
+\url{https://arxiv.org/abs/2107.07511}.
+
+\bibitem{stankeviciute2021}
+Stankevi\v{c}i\=ut\=e, K., Alaa, A.~M., and van der Schaar, M. (2021).
+Conformal time-series forecasting.
+\emph{NeurIPS}.
+\href{https://papers.neurips.cc/paper_files/paper/2021/hash/312f1ba2a72318edaaa995a67835fad5-Abstract.html}{NeurIPS proceedings}.
+
+\bibitem{sun2024}
+Sun, S., and Yu, R. (2024).
+Copula conformal prediction for multi-step time series forecasting.
+\emph{ICLR}.
+\url{https://arxiv.org/abs/2212.03281}.
+\end{thebibliography}
+\end{document}

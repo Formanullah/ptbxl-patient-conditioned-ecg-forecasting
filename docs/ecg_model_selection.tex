@@ -1,0 +1,166 @@
+% Compile twice from the repository root or from docs/.
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=22mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,booktabs,float,graphicx,microtype}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{./}{../}}
+
+\title{Selecting a Model for 12-Lead ECG Waveform Forecasting}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Recommended model}
+
+\textbf{Select Blend for the main waveform-forecasting result.}
+The project aims to preserve when beats occur and how their waveforms
+look. Blend achieved the lowest errors after local time alignment and in
+beat-template shape. Use \textbf{Gated} if the priority is lowest voltage
+error at the exact recorded sample times. Additive remains a useful
+single-checkpoint option with performance close to Blend on the
+shape and timing metrics.
+
+We compared fixed checkpoints on \textbf{2,179 ECGs from 1,938 PTB-XL
+fold-9 validation patients} \cite{ptbxl}. Each model predicts 2.9\,s of
+voltage across 12 leads from the same 7.0\,s observation. We averaged
+record-level errors within each patient before averaging across patients.
+The configured Blend combines the two trained forecasts at every lead
+and time coordinate:
+\[
+\widehat y^{\mathrm{Blend}}_{t,\ell}
+=0.90\,\widehat y^{\mathrm{Additive}}_{t,\ell}
++0.10\,\widehat y^{\mathrm{Gated}}_{t,\ell}.
+\]
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Model & Pointwise MAE (mV) & DTW MAE (mV) & Template MAE (mV) & Timing (ms) \\
+\midrule
+CNN--LSTM & 0.08791 & 0.07479 & 0.13162 & 265.48 \\
+Additive  & 0.10138 & 0.05822 & 0.06406 & 89.64 \\
+Gated     & \textbf{0.08647} & 0.06759 & 0.08899 & 116.46 \\
+Blend     & 0.09857 & \textbf{0.05767} & \textbf{0.06363} & \textbf{89.42} \\
+\bottomrule
+\end{tabular}
+\caption{Patient-macro validation errors. Lower is better for all four
+metrics. Bold marks the lowest observed value.}
+\label{tab:models}
+\end{table}
+
+\textbf{Size of the differences.} Compared with Gated, Blend's
+pointwise MAE was higher by 0.01210\,mV (paired 95\% confidence
+interval, 0.01124--0.01299\,mV), while beat-timing error was lower by
+27.04\,ms (24.40--29.68\,ms). Compared with Additive, Blend reduced
+DTW MAE by 0.00055\,mV (0.00047--0.00064\,mV) and template MAE by
+0.00043\,mV (0.00018--0.00069\,mV). The observed timing improvement
+over Additive was 0.22\,ms, with an interval for the reduction of
+$[-0.08,0.52]$\,ms. The data therefore support only a small
+shape advantage over Additive, with the timing difference unresolved.
+The intervals use 5,000 paired patient bootstrap resamples.
+Template comparisons use the 1,927 patients with available paired
+template scores. These are validation comparisons of fixed models.
+
+\clearpage
+\section{Check for identical lead forecasts}
+
+Each model returned an array of shape $2179\times290\times12$.
+For each record, we compared all $\binom{12}{2}=66$ distinct lead pairs
+at every future sample. Across \textbf{143,814 record--lead pairs per
+model}, none had identical waveforms. None differed by 0.001\,mV or less
+at every sample, either. This confirms that each output lead gets its own
+sequence of voltages. This check addresses equality of lead outputs.
+A separate check would be needed to assess physiological relationships
+between the predicted leads.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Lead & CNN--LSTM & Additive & Gated & Blend \\
+\midrule
+I   & 0.06690 & 0.07730 & \textbf{0.06627} & 0.07523 \\
+II  & 0.07534 & 0.08603 & \textbf{0.07425} & 0.08378 \\
+III & 0.06736 & 0.07183 & \textbf{0.06498} & 0.07021 \\
+aVR & 0.06277 & 0.07385 & \textbf{0.06275} & 0.07182 \\
+aVL & 0.05624 & 0.06132 & \textbf{0.05468} & 0.05986 \\
+aVF & 0.06254 & 0.06860 & \textbf{0.06080} & 0.06693 \\
+V1  & 0.08487 & 0.09487 & \textbf{0.08216} & 0.09233 \\
+V2  & 0.12945 & 0.15157 & \textbf{0.12790} & 0.14722 \\
+V3  & 0.13011 & 0.15317 & \textbf{0.12896} & 0.14879 \\
+V4  & 0.12315 & 0.14227 & \textbf{0.11815} & 0.13801 \\
+V5  & \textbf{0.10303} & 0.12579 & 0.10371 & 0.12192 \\
+V6  & 0.09312 & 0.10992 & \textbf{0.09301} & 0.10671 \\
+\bottomrule
+\end{tabular}
+\caption{Patient-macro pointwise MAE by lead, in mV. Gated had the lowest
+observed MAE on 11 leads. CNN--LSTM had the lowest on V5.}
+\end{table}
+
+\section{Literature supporting the comparison}
+
+Bates and Granger provide the classic rationale for combining forecasts
+with weighted averages \cite{batesgranger}. Their work motivates the
+combination principle. The fixed 90:10 weighting is the configuration
+evaluated here. For waveform evaluation, Zhang et al. distinguish the
+timing of ECG events from their morphology \cite{when2what}. This supports
+reporting beat timing and waveform shape alongside pointwise voltage error.
+Their intraoperative dataset and longer forecast windows support a
+methodological comparison. A numerical benchmark against that study
+would require a matched dataset, forecast horizon, and metrics.
+
+\begin{thebibliography}{9}
+\small
+\bibitem{ptbxl} Wagner, P., Strodthoff, N., Bousseljot, R.-D., Samek, W.,
+and Schaeffter, T. (2022). PTB-XL, a large publicly available
+electrocardiography dataset, version 1.0.3. PhysioNet.
+\url{https://doi.org/10.13026/kfzx-aw45}.
+\bibitem{batesgranger} Bates, J.~M., and Granger, C.~W.~J. (1969).
+The combination of forecasts. \emph{Operational Research Quarterly},
+20(4), 451--468. \url{https://doi.org/10.1057/jors.1969.103}.
+\bibitem{when2what} Zhang, C., et al. (2026).
+When2What: A timing-conditioned framework for long-horizon forecasting
+of continuous cardiovascular waveforms. \emph{arXiv preprint}.
+\url{https://arxiv.org/abs/2611.08993}.
+\end{thebibliography}
+
+\clearpage
+\section{All-lead Blend forecasts across patients}
+
+We reused six distinct validation patients selected with seed 42. Each
+patient contributed the ECG with their lowest ECG ID, and the examples
+were selected without ranking them by model error. Each figure shows
+the final observed second, actual future, and Blend forecast for every
+lead. The red line marks the forecast boundary. Each lead has its own
+voltage scale.
+
+\newcommand{\blendplot}[1]{%
+\includegraphics[width=.90\linewidth]{outputs/notebook-full/model_comparison/blend_all_leads/forecast_ecg#1.png}}
+\begin{figure}[H]
+  \centering
+  \blendplot{1518}\par\smallskip\blendplot{8282}
+  \caption{Blend forecasts on all 12 leads for ECGs 1518 and 8282.}
+\end{figure}
+\clearpage
+\begin{figure}[H]
+  \centering
+  \blendplot{8438}\par\smallskip\blendplot{12863}
+  \caption{Blend forecasts on all 12 leads for ECGs 8438 and 12863.}
+\end{figure}
+\clearpage
+\begin{figure}[H]
+  \centering
+  \blendplot{15706}\par\smallskip\blendplot{17777}
+  \caption{Blend forecasts on all 12 leads for ECGs 15706 and 17777.}
+\end{figure}
+
+
+
+\end{document}
