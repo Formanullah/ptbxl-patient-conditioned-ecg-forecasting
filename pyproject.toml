@@ -20,8 +20,12 @@ line-length = 100
 target-version = "py311"
 cache-dir = ".cache/ruff"
 src = ["."]
-# This saved walkthrough belongs to the original research pipeline.
-extend-exclude = ["notebooks/weekly_blend_walkthrough.ipynb"]
+# Audit artifacts and saved research walkthroughs are not maintained application code.
+extend-exclude = [
+    "audit",
+    "notebooks/run_small_experiment.ipynb",
+    "notebooks/weekly_blend_walkthrough.ipynb",
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "NPY"]
