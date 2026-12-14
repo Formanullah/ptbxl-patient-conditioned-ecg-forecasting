@@ -9,6 +9,8 @@ SMALL = {
     "gated": {"width": 8, "hidden": 16, "layers": 1},
     "additive": {"width": 8, "hidden": 16, "layers": 1},
     "transformer": {"d_model": 16, "heads": 2, "enc_layers": 1, "dec_layers": 1, "ff": 32},
+    "patchtst_independent": {"hidden": 8, "depth": 1, "dim_feedforward": 16},
+    "tft_temporal": {"hidden": 8, "depth": 1, "head_width": 8},
 }
 
 

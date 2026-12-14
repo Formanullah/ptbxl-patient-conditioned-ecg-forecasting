@@ -23,6 +23,8 @@ src = ["."]
 # Audit artifacts and saved research walkthroughs are not maintained application code.
 extend-exclude = [
     "audit",
+    "notebooks/Transformers",
+    "Untitled.ipynb",
     "notebooks/run_small_experiment.ipynb",
     "notebooks/weekly_blend_walkthrough.ipynb",
 ]

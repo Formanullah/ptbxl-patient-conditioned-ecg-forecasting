@@ -46,6 +46,20 @@ models:
     hidden: 128
     layers: 2
 
+  patchtst_independent:
+    hidden: 128
+    depth: 3
+    dropout: 0.1
+    patch_len: 50
+    stride: 25
+    nhead: 4
+    dim_feedforward: 256
+  tft_temporal:
+    hidden: 64
+    depth: 1
+    dropout: 0.2
+    head_width: 128
+
 blend:                        # latest model: weighted average of two trained ensembles
   additive: 0.9
   gated: 0.1

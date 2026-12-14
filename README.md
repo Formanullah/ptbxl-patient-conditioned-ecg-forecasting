@@ -156,10 +156,26 @@ and `100`, then use separate prepared, experiment and output paths for the full 
 | `transformer` | Encoder-decoder Transformer over 100 ms chunks of the history |
 | `gated` | CNN-LSTM that corrects sn4: `sigmoid(gate) × sn4 + correction` |
 | `additive` | CNN-LSTM that corrects sn4 without a gate: `sn4 + correction` |
+| `patchtst_independent` | Shared patch Transformer forecasts each lead independently |
+| `tft_temporal` | Temporal Transformer with gated residual networks |
 | `blend` | Latest model: `0.9 × additive + 0.1 × gated` (averaged trained models) |
 
 `sn4` uses only the observed history, so feeding it to a model is not a look at the
 future. The blend weights are under `blend` in `configs/base.yaml`.
+
+The Week 8 models run through the same training and evaluation commands.
+
+```sh
+python -m src.train --model patchtst_independent --config configs/small.yaml
+python -m src.train --model tft_temporal --config configs/small.yaml
+python -m src.evaluate --model patchtst_independent --config configs/small.yaml
+python -m src.evaluate --model tft_temporal --config configs/small.yaml
+```
+
+[The original Week 8 notebooks](notebooks/Transformers/) retain their experiment artifacts
+and historical configuration. Their code targets the older 7 s to 3 s pipeline on
+`origin/main`. The [saved source snapshot](notebooks/Transformers/results/primary_7s3s_v3_h100/source/3c75119e21ae9da6/)
+contains the dynamics training code used by those notebooks.
 
 ## Metrics
 

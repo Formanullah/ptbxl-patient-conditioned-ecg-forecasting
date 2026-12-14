@@ -21,9 +21,18 @@ from typing import Any
 from torch import nn
 
 from src.models.cnn_lstm import CNNLSTM, SN4CNNLSTM
+from src.models.patchtst_independent import PatchTSTIndependentForecaster
+from src.models.tft_temporal import TFTTemporalForecaster
 from src.models.transformer import Transformer
 
-MODEL_NAMES = ("cnn_lstm", "transformer", "gated", "additive")
+MODEL_NAMES = (
+    "cnn_lstm",
+    "transformer",
+    "gated",
+    "additive",
+    "patchtst_independent",
+    "tft_temporal",
+)
 
 
 def build_model(name: str, settings: dict[str, Any], history: int, horizon: int) -> nn.Module:
@@ -32,6 +41,12 @@ def build_model(name: str, settings: dict[str, Any], history: int, horizon: int)
         return CNNLSTM(horizon, **settings)
     if name == "transformer":
         return Transformer(history, horizon, **settings)
+    if name == "patchtst_independent":
+        return PatchTSTIndependentForecaster(**{"seq_len": history, **settings}, horizon=horizon)
+    if name == "tft_temporal":
+        if horizon > history:
+            raise ValueError("tft_temporal needs a horizon no longer than its history")
+        return TFTTemporalForecaster(horizon=horizon, **settings)
     if name in ("gated", "additive"):
         return SN4CNNLSTM(horizon, **settings, use_gate=name == "gated")
     raise ValueError(f"unknown model {name!r}; choose from {MODEL_NAMES}")
