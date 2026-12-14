@@ -1,0 +1,408 @@
+{
+  "study_7s3s": {
+    "cnn_lstm_F0": {
+      "total_params": 484848,
+      "cnn_params": 13024,
+      "lstm_params": 5248,
+      "head_params": 466576,
+      "head_final_linear_params": 464400,
+      "head_final_linear_pct": 95.78,
+      "static_params": 0,
+      "input_shape": [
+        2,
+        700,
+        12
+      ],
+      "concat_shape": [
+        2,
+        700,
+        12
+      ],
+      "conv_out_shape": [
+        2,
+        350,
+        64
+      ],
+      "lstm_last_hidden_shape": [
+        2,
+        16
+      ],
+      "output_shape": [
+        2,
+        300,
+        12
+      ],
+      "static_max_abs_diff": 0.0,
+      "static_influences_output": false
+    },
+    "cnn_lstm_F1_demo": {
+      "total_params": 488512,
+      "cnn_params": 16608,
+      "lstm_params": 5248,
+      "head_params": 466576,
+      "head_final_linear_params": 464400,
+      "head_final_linear_pct": 95.06,
+      "static_params": 80,
+      "input_shape": [
+        2,
+        700,
+        12
+      ],
+      "concat_shape": [
+        2,
+        700,
+        28
+      ],
+      "conv_out_shape": [
+        2,
+        350,
+        64
+      ],
+      "lstm_last_hidden_shape": [
+        2,
+        16
+      ],
+      "output_shape": [
+        2,
+        300,
+        12
+      ],
+      "static_max_abs_diff": 0.017814338207244873,
+      "static_influences_output": true
+    },
+    "cnn_lstm_F2_hist": {
+      "total_params": 488608,
+      "cnn_params": 16608,
+      "lstm_params": 5248,
+      "head_params": 466576,
+      "head_final_linear_params": 464400,
+      "head_final_linear_pct": 95.05,
+      "static_params": 176,
+      "input_shape": [
+        2,
+        700,
+        12
+      ],
+      "concat_shape": [
+        2,
+        700,
+        28
+      ],
+      "conv_out_shape": [
+        2,
+        350,
+        64
+      ],
+      "lstm_last_hidden_shape": [
+        2,
+        16
+      ],
+      "output_shape": [
+        2,
+        300,
+        12
+      ],
+      "static_max_abs_diff": 0.024094074964523315,
+      "static_influences_output": true
+    },
+    "lstm_F0": {
+      "total_params": 468496,
+      "output_shape": [
+        2,
+        300,
+        12
+      ],
+      "static_max_abs_diff": 0.0,
+      "static_influences_output": false
+    },
+    "lstm_F2_hist": {
+      "total_params": 469696,
+      "output_shape": [
+        2,
+        300,
+        12
+      ],
+      "static_max_abs_diff": 0.20150816440582275,
+      "static_influences_output": true
+    },
+    "fusion_tft_F0": {
+      "total_params": 22816,
+      "output_shape": [
+        2,
+        300,
+        12
+      ],
+      "network_loss_object": "MultiLoss",
+      "network_loss_sublosses": [
+        "MAE",
+        "MAE",
+        "MAE",
+        "MAE",
+        "MAE",
+        "MAE",
+        "MAE",
+        "MAE",
+        "MAE",
+        "MAE",
+        "MAE",
+        "MAE"
+      ],
+      "encoder_attention_shape": [
+        2,
+        300,
+        2,
+        700
+      ],
+      "encoder_variables_shape": [
+        2,
+        700,
+        1,
+        12
+      ],
+      "rejects_static_dim_gt_0": "The paired TFT experiment uses ECG-only history (F0)"
+    },
+    "custom_tft_bug_check": {
+      "total_params": 536384,
+      "output_shape": [
+        2,
+        300,
+        12
+      ],
+      "static_dim_passed": 10,
+      "static_max_abs_diff": 0.0,
+      "silently_ignores_static": true
+    },
+    "shadowed_models_py_exists": true
+  },
+  "legacy_300_150": {
+    "lstm_ecg_only_late": {
+      "total_params": 725192,
+      "projector_params": 24768,
+      "active_params_without_contrastive": 700424,
+      "output_shape": [
+        4,
+        12,
+        150
+      ],
+      "static_max_abs_diff": 0.0,
+      "static_influences_output": false
+    },
+    "lstm_demographics_late": {
+      "total_params": 733544,
+      "projector_params": 24768,
+      "active_params_without_contrastive": 708776,
+      "output_shape": [
+        4,
+        12,
+        150
+      ],
+      "static_max_abs_diff": 0.23383663594722748,
+      "static_influences_output": true
+    },
+    "lstm_demographics_early": {
+      "total_params": 741736,
+      "projector_params": 24768,
+      "active_params_without_contrastive": 716968,
+      "output_shape": [
+        4,
+        12,
+        150
+      ],
+      "static_max_abs_diff": 0.020386535674333572,
+      "static_influences_output": true
+    },
+    "lstm_patient_history_late": {
+      "total_params": 733736,
+      "projector_params": 24768,
+      "active_params_without_contrastive": 708968,
+      "output_shape": [
+        4,
+        12,
+        150
+      ],
+      "static_max_abs_diff": 0.20646381378173828,
+      "static_influences_output": true
+    },
+    "lstm_patient_history_early": {
+      "total_params": 741928,
+      "projector_params": 24768,
+      "active_params_without_contrastive": 717160,
+      "output_shape": [
+        4,
+        12,
+        150
+      ],
+      "static_max_abs_diff": 0.02241964265704155,
+      "static_influences_output": true
+    },
+    "cnn_lstm_ecg_only_late": {
+      "total_params": 777192,
+      "projector_params": 24768,
+      "active_params_without_contrastive": 752424,
+      "output_shape": [
+        4,
+        12,
+        150
+      ],
+      "static_max_abs_diff": 0.0,
+      "static_influences_output": false
+    },
+    "cnn_lstm_demographics_late": {
+      "total_params": 785544,
+      "projector_params": 24768,
+      "active_params_without_contrastive": 760776,
+      "output_shape": [
+        4,
+        12,
+        150
+      ],
+      "static_max_abs_diff": 0.2700137495994568,
+      "static_influences_output": true
+    },
+    "cnn_lstm_demographics_early": {
+      "total_params": 784520,
+      "projector_params": 24768,
+      "active_params_without_contrastive": 759752,
+      "output_shape": [
+        4,
+        12,
+        150
+      ],
+      "static_max_abs_diff": 0.001856088638305664,
+      "static_influences_output": true
+    },
+    "cnn_lstm_patient_history_late": {
+      "total_params": 785736,
+      "projector_params": 24768,
+      "active_params_without_contrastive": 760968,
+      "output_shape": [
+        4,
+        12,
+        150
+      ],
+      "static_max_abs_diff": 0.42872345447540283,
+      "static_influences_output": true
+    },
+    "cnn_lstm_patient_history_early": {
+      "total_params": 784712,
+      "projector_params": 24768,
+      "active_params_without_contrastive": 759944,
+      "output_shape": [
+        4,
+        12,
+        150
+      ],
+      "static_max_abs_diff": 0.0011845408007502556,
+      "static_influences_output": true
+    },
+    "contrastive_nt_xent_test": {
+      "distinct_patients_loss": 1.9457205533981323,
+      "distinct_patients_valid_anchors": 8,
+      "projector_grad_norm": 0.007001217920333147,
+      "rnn_grad_norm": 0.0019045014632865787,
+      "static_net_excluded_from_contrastive": true,
+      "same_patient_only_loss": -0.0,
+      "same_patient_only_valid_anchors": 0
+    }
+  },
+  "main_phase0_19": {
+    "cnn": {
+      "total_params": 1853528,
+      "input_shape": [
+        2,
+        700,
+        24
+      ],
+      "output_shape": [
+        2,
+        290,
+        12
+      ],
+      "accepts_static": false
+    },
+    "lstm": {
+      "total_params": 249240,
+      "input_shape": [
+        2,
+        700,
+        24
+      ],
+      "output_shape": [
+        2,
+        290,
+        12
+      ],
+      "accepts_static": false
+    },
+    "cnn_lstm_L1": {
+      "total_params": 719896,
+      "input_shape": [
+        2,
+        700,
+        24
+      ],
+      "output_shape": [
+        2,
+        290,
+        12
+      ],
+      "accepts_static": false
+    },
+    "gated_cnn_lstm_h128": {
+      "total_params": 1168816,
+      "input_shape": [
+        2,
+        700,
+        36
+      ],
+      "output_shape": [
+        2,
+        290,
+        12
+      ],
+      "accepts_static": false
+    },
+    "gated_cnn_lstm_h256": {
+      "total_params": 2684336,
+      "input_shape": [
+        2,
+        700,
+        36
+      ],
+      "output_shape": [
+        2,
+        290,
+        12
+      ],
+      "accepts_static": false
+    },
+    "patchtst": {
+      "total_params": 740322,
+      "input_shape": [
+        2,
+        700,
+        24
+      ],
+      "output_shape": [
+        2,
+        290,
+        12
+      ],
+      "accepts_static": false
+    },
+    "transformer": {
+      "total_params": 1183480,
+      "input_shape": [
+        2,
+        700,
+        24
+      ],
+      "output_shape": [
+        2,
+        290,
+        12
+      ],
+      "accepts_static": false
+    }
+  }
+}

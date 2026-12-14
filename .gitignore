@@ -1,38 +1,24 @@
-/.venv/
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.cache/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+*.egg-info/
+/build/
+/dist/
+
+# Dataset and generated files
 /PTB-XL/
 /data/
 /experiments/
-/outputs/*
-!/outputs/pilot/
-!/outputs/research_100hz_dev/
-<<<<<<< HEAD
-/outputs/pilot/*.zip
-/outputs/pilot/smoke/
-=======
-/outputs/pilot/smoke/
-.DS_Store
->>>>>>> origin/work/manual-src-workflow
-__pycache__/
-*.py[cod]
-*.egg-info/
-.pytest_cache/
-.pytest-temp/
-.ruff_cache/
-.cache/
-.pipeline.lock
-.ipynb_checkpoints/
-*.pdf
-*.pt
-*.npz
-*.npy
-<<<<<<< HEAD
-*colab_bundle.zip
-# Reversible local cleanup archives and future transfer bundles.
-*.zip
-=======
-# Reversible local cleanup archives and future transfer bundles.
-*.zip
+#/outputs/
 
+# Results of earlier experiments kept locally
 /results/
-/notebooks/*executed*.ipynb
->>>>>>> origin/work/manual-src-workflow
+/mlruns/
+/reports
+
+.DS_Store

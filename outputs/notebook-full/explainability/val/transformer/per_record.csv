@@ -1,0 +1,2 @@
+ecg_id,patient_id,attention_share_last_second,mae_mV,compared_with_saved_mae
+553,10977,0.21627001464366913,0.059416286647319794,True

@@ -1,0 +1,190 @@
+{
+  "raw_ptbxl": {
+    "total_records": 21799,
+    "unique_patients": 18869,
+    "max_folds_per_patient": 1,
+    "patient_overlap_across_official_splits": 0,
+    "folds_1_8_records": 17418,
+    "folds_1_8_patients": 15023,
+    "fold_9_records": 2183,
+    "fold_9_patients": 1942,
+    "fold_10_records": 2198,
+    "fold_10_patients": 1904,
+    "records500_dir_exists": true,
+    "records100_dir_exists": true,
+    "demographics": {
+      "age_na": 0,
+      "age_300_sentinel": 293,
+      "age_gt_120": 293,
+      "age_lt_0": 0,
+      "sex_na_or_invalid": 0,
+      "height_na": 14825,
+      "weight_na": 12378
+    },
+    "scp_likelihood_zero": {
+      "total_diagnostic_keys": 30721,
+      "zero_likelihood_diagnostic_keys": 213,
+      "records_with_zero_likelihood_diag": 213
+    },
+    "prior_history_audit": {
+      "records_with_strictly_prior_ecgs": 2929,
+      "same_timestamp_repeat_ecgs": 1,
+      "missing_recording_dates": 0
+    }
+  },
+  "study_v3_pilot": {
+    "cache_dir": "/Users/omarfaruk/Project/ptbxl-patient-conditioned-ecg-forecasting/data/study_v3/854c862bdc7db347",
+    "train_records": 42,
+    "train_patients": 32,
+    "train_pct_of_full_folds_1_8_patients": 0.21,
+    "train_folds_present": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+    ],
+    "val_records": 13,
+    "val_patients": 12,
+    "val_folds_present": [
+      9
+    ],
+    "val_min_ecg_id": 553,
+    "val_contains_ecg_553": true,
+    "patient_overlap_train_val": 0,
+    "waves_train_shape": [
+      42,
+      1000,
+      12
+    ],
+    "waves_val_shape": [
+      13,
+      1000,
+      12
+    ],
+    "scaler_max_abs_mean_diff": 0.0,
+    "scaler_max_abs_std_diff": 0.0,
+    "scaler_fitted_samples_expected": 29400,
+    "scaler_fitted_samples_recorded": 29400,
+    "diff_from_train_1000samp_mean_mV": 0.00144391836342481,
+    "diff_from_val_700samp_mean_mV": 0.008138236531509637
+  },
+  "study_v3_medium": {
+    "cache_dir": "/Users/omarfaruk/Project/ptbxl-patient-conditioned-ecg-forecasting/data/study_v3/dd368375948bcb74",
+    "train_records": 1731,
+    "train_patients": 1500,
+    "train_pct_of_full_folds_1_8_patients": 9.98,
+    "train_folds_present": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8
+    ],
+    "val_records": 2183,
+    "val_patients": 1942,
+    "val_folds_present": [
+      9
+    ],
+    "val_min_ecg_id": 8,
+    "val_contains_ecg_553": true,
+    "patient_overlap_train_val": 0,
+    "waves_train_shape": [
+      1731,
+      1000,
+      12
+    ],
+    "waves_val_shape": [
+      2183,
+      1000,
+      12
+    ],
+    "scaler_max_abs_mean_diff": 0.0,
+    "scaler_max_abs_std_diff": 0.0,
+    "scaler_fitted_samples_expected": 1211700,
+    "scaler_fitted_samples_recorded": 1211700,
+    "diff_from_train_1000samp_mean_mV": 0.001123765210484343,
+    "diff_from_val_700samp_mean_mV": 0.0038611272449030117
+  },
+  "ecg_553_and_fold9_quality": {
+    "ecg_553_row_in_val": 85,
+    "ecg_553_patient_id": 10977,
+    "ecg_553_patient_ecgs_in_fold9": [
+      553
+    ],
+    "ecg_553_age": 78.0,
+    "ecg_553_sex": 1,
+    "ecg_553_device": "AT-6 C",
+    "ecg_553_scp_codes": "{'NORM': 100.0, 'SR': 0.0}",
+    "ecg_553_filename_lr": "records100/00000/00553_lr",
+    "ecg_553_wfdb_leads": [
+      "I",
+      "II",
+      "III",
+      "AVR",
+      "AVL",
+      "AVF",
+      "V1",
+      "V2",
+      "V3",
+      "V4",
+      "V5",
+      "V6"
+    ],
+    "ecg_553_wfdb_units": [
+      "mV",
+      "mV",
+      "mV",
+      "mV",
+      "mV",
+      "mV",
+      "mV",
+      "mV",
+      "mV",
+      "mV",
+      "mV",
+      "mV"
+    ],
+    "ecg_553_wfdb_fs": 100,
+    "ecg_553_wfdb_exact_match": true,
+    "sampled_20_records_sig_names": [
+      [
+        "I",
+        "II",
+        "III",
+        "AVR",
+        "AVL",
+        "AVF",
+        "V1",
+        "V2",
+        "V3",
+        "V4",
+        "V5",
+        "V6"
+      ]
+    ],
+    "sampled_20_records_max_abs_diff_vs_wfdb": 0.0,
+    "fold9_phase3_defect_counts": {
+      "dropout": 0,
+      "plateau": 2,
+      "lead_relation": 2,
+      "any": 4
+    },
+    "fold9_clean_records_expected": 2179,
+    "ecg_553_defects": {
+      "dropout": false,
+      "plateau": false,
+      "lead_relation": false,
+      "any": false
+    },
+    "ecg_553_last10_max_abs_jump_from_s989_mV": 1.434999942779541
+  },
+  "checkpoint_scaler_matches_cache_cnn_lstm": true,
+  "checkpoint_scaler_matches_cache_fusion_tft": true
+}

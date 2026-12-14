@@ -1,55 +1,58 @@
-"""Temporal convolutions followed by an LSTM and a direct forecast head."""
+"""CNN-LSTM forecasters: plain, and corrections of the ``sn4`` baseline (gated/additive)."""
+
+from __future__ import annotations
 
 import torch
 from torch import nn
 
+N_LEADS = 12
 
-class CNNLSTMForecaster(nn.Module):
-    """Extract local observed patterns before recurrent forecasting."""
+
+class CNNLSTM(nn.Module):
+    """Two strided convolutions (700 -> 175 steps), a stacked LSTM and a linear head."""
+
+    def __init__(self, horizon: int, width: int = 64, hidden: int = 128, layers: int = 2):
+        super().__init__()
+        self.horizon = horizon
+        self.stem = nn.Sequential(
+            nn.Conv1d(N_LEADS, width, kernel_size=7, stride=2, padding=3),
+            nn.GELU(),
+            nn.Conv1d(width, width, kernel_size=7, stride=2, padding=3),
+            nn.GELU(),
+        )
+        self.lstm = nn.LSTM(width, hidden, layers, batch_first=True)
+        self.head = nn.Linear(hidden, horizon * N_LEADS)
+
+    def encode(self, history: torch.Tensor) -> torch.Tensor:
+        """Summary ``h`` of the history: the LSTM's last hidden output, (batch, hidden)."""
+        z = self.stem(history.transpose(1, 2)).transpose(1, 2)
+        out, _ = self.lstm(z)
+        return out[:, -1]
+
+    def forward(self, history: torch.Tensor, sn4: torch.Tensor) -> torch.Tensor:
+        return self.head(self.encode(history)).view(-1, self.horizon, N_LEADS)
+
+
+class SN4CNNLSTM(nn.Module):
+    """CNN-LSTM that corrects the ``sn4`` baseline, with (``gated``) or without a gate."""
 
     def __init__(
         self,
-        static_dim=0,
-        horizon=300,
-        hidden=64,
-        depth=1,
-        dropout=0.2,
-        static_embedding=16,
-        head_width=128,
+        horizon: int,
+        width: int = 64,
+        hidden: int = 128,
+        layers: int = 2,
+        use_gate: bool = True,
     ):
         super().__init__()
-        self.horizon = horizon
-        self.static = (
-            nn.Sequential(nn.Linear(static_dim, static_embedding), nn.ReLU())
-            if static_dim
-            else None
-        )
-        channels = 12 + (static_embedding if static_dim else 0)
-        self.convolutions = nn.Sequential(
-            nn.Conv1d(channels, 32, kernel_size=7, padding=3),
-            nn.ReLU(),
-            nn.Conv1d(32, 64, kernel_size=5, padding=2),
-            nn.ReLU(),
-            nn.AvgPool1d(2),
-        )
-        self.lstm = nn.LSTM(
-            64, hidden, num_layers=depth, batch_first=True, dropout=dropout if depth > 1 else 0
-        )
-        self.head = nn.Sequential(
-            nn.Linear(hidden, head_width),
-            nn.ReLU(),
-            nn.Dropout(dropout),
-            nn.Linear(head_width, horizon * 12),
-        )
+        self.horizon, self.use_gate = horizon, use_gate
+        self.body = CNNLSTM(horizon, width, hidden, layers)
+        self.gate = nn.Linear(hidden, horizon * N_LEADS) if use_gate else None
 
-    def forward(self, history, static=None):
-        if history.ndim != 3 or history.shape[-1] != 12:
-            raise ValueError("Expected history [batch,time,12]")
-        if self.static is not None:
-            if static is None:
-                raise ValueError("This model requires static inputs")
-            embedding = self.static(static)[:, None, :].expand(-1, history.shape[1], -1)
-            history = torch.cat((history, embedding), dim=-1)
-        features = self.convolutions(history.transpose(1, 2)).transpose(1, 2)
-        _, (hidden, _) = self.lstm(features)
-        return self.head(hidden[-1]).reshape(-1, self.horizon, 12)
+    def forward(self, history: torch.Tensor, sn4: torch.Tensor) -> torch.Tensor:
+        h = self.body.encode(history)
+        correction = self.body.head(h).view(-1, self.horizon, N_LEADS)
+        if self.gate is None:
+            return sn4 + correction
+        gate = torch.sigmoid(self.gate(h)).view(-1, self.horizon, N_LEADS)
+        return gate * sn4 + correction

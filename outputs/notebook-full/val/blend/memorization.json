@@ -1,0 +1,31 @@
+{
+  "model": "blend",
+  "validation_records": 2179,
+  "training_reference_records": 17392,
+  "1_generalization": {
+    "train_mae": 0.09315633028745651,
+    "val_mae": 0.09885934740304947,
+    "val_over_train": 1.061219855891649
+  },
+  "2_lookup_baseline": {
+    "model_val_mae": 0.09885934740304947,
+    "lookup_val_mae": 0.13933750987052917,
+    "sn4_val_mae": 0.12177000939846039
+  },
+  "3_copying_training_ecgs": {
+    "forecast_to_nearest_training_future": 0.07720591872930527,
+    "true_future_to_nearest_training_future": 0.09394507855176926,
+    "share_closer_to_a_training_future_than_to_own_truth": 0.695273061037173
+  },
+  "4_repeating_own_beats": {
+    "forecast_to_sn4": 0.05076155066490173,
+    "true_future_to_sn4": 0.12177000939846039
+  },
+  "curves": [],
+  "interpretation": [
+    "No strong overfitting: validation MAE is +6% vs training MAE.",
+    "The model is 29% better than copying the most similar training patient's future.",
+    "Forecasts are 0.82x as far from their nearest training future as real futures are (<< 1 means forecasts resemble stored training examples or a smooth average of them).",
+    "Forecast vs this patient's repeated beats (sn4): 0.0508 mV (real future: 0.1218 mV). Lower means the model mostly repeats the patient's own recent beats."
+  ]
+}

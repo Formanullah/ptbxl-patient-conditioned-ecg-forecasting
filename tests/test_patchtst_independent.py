@@ -1,23 +1,24 @@
 import pytest
 import torch
 
-from models import build_model
-from models.patchtst_independent import PatchTSTIndependentForecaster
+from src.models import build_model
+from src.models.patchtst_independent import PatchTSTIndependentForecaster
 
 
 def test_patchtst_independent_forecasts_expected_shape():
     model = build_model(
         "patchtst_independent",
-        static_dim=0,
+        {
+            "input_size": 3,
+            "patch_len": 4,
+            "stride": 2,
+            "hidden": 16,
+            "depth": 1,
+            "nhead": 4,
+            "dim_feedforward": 32,
+        },
+        history=16,
         horizon=5,
-        input_size=3,
-        seq_len=16,
-        patch_len=4,
-        stride=2,
-        hidden=16,
-        depth=1,
-        nhead=4,
-        dim_feedforward=32,
     )
 
     prediction = model(torch.randn(2, 16, 3))

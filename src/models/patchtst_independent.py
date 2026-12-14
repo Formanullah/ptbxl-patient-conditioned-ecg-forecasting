@@ -32,8 +32,20 @@ class PatchTSTIndependentForecaster(nn.Module):
         super().__init__()
         d_model = hidden if d_model is None else d_model
         num_encoder_layers = depth if num_encoder_layers is None else num_encoder_layers
-        if min(input_size, seq_len, patch_len, stride, horizon, d_model, nhead,
-               num_encoder_layers, dim_feedforward) < 1:
+        if (
+            min(
+                input_size,
+                seq_len,
+                patch_len,
+                stride,
+                horizon,
+                d_model,
+                nhead,
+                num_encoder_layers,
+                dim_feedforward,
+            )
+            < 1
+        ):
             raise ValueError("Model dimensions and patch parameters must be positive")
         if patch_len > seq_len:
             raise ValueError("patch_len cannot exceed seq_len")
@@ -81,9 +93,7 @@ class PatchTSTIndependentForecaster(nn.Module):
             )
 
         batch = history.shape[0]
-        per_lead = history.transpose(1, 2).reshape(
-            batch * self.input_size, self.seq_len
-        )
+        per_lead = history.transpose(1, 2).reshape(batch * self.input_size, self.seq_len)
         patches = per_lead.unfold(1, self.patch_len, self.stride)
         tokens = self.patch_embedding(patches) + self.position_embedding
         tokens = self.dropout(tokens)

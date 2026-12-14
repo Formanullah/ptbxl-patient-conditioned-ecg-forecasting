@@ -1,13 +1,38 @@
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["src"]
-cache_dir = ".cache/pytest"
-addopts = "--basetemp=.cache/test-temp"
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "group_b_ptb_excel_ecg_his_project"
+version = "0.1.0"
+description = "Group B PTB-XL 12-lead ECG forecasting"
+requires-python = ">=3.11"
+dynamic = ["dependencies"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.packages.find]
+include = ["src", "src.*"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
 cache-dir = ".cache/ruff"
+src = ["."]
+# Audit artifacts and saved research walkthroughs are not maintained application code.
+extend-exclude = [
+    "audit",
+    "notebooks/Transformers",
+    "Untitled.ipynb",
+    "notebooks/run_small_experiment.ipynb",
+    "notebooks/weekly_blend_walkthrough.ipynb",
+]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I"]
+select = ["E", "F", "I", "B", "UP", "SIM", "NPY"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+cache_dir = ".cache/pytest"
