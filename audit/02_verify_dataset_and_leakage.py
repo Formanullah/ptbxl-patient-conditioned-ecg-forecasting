@@ -2,6 +2,7 @@
 normalization statistics, missing demographics, prior_diagnoses leakage/likelihood,
 study_v3 caches, ECG 553 raw WFDB signal, Phase-3 defect overlap, and end-of-record artifact.
 """
+
 import ast
 import json
 import sys
@@ -57,7 +58,7 @@ db_sorted["date"] = pd.to_datetime(db_sorted.recording_date, errors="coerce")
 prior_count = 0
 same_day_multi = 0
 missing_date_count = int(db_sorted.date.isna().sum())
-for pid, grp in db_sorted.groupby("patient_id"):
+for _pid, grp in db_sorted.groupby("patient_id"):
     dates = grp.dropna(subset=["date"]).sort_values("date")
     unique_dates = dates.date.unique()
     if len(unique_dates) > 1:
@@ -134,7 +135,9 @@ for mode, cache_name in [("pilot", "854c862bdc7db347"), ("medium", "dd368375948b
         "cache_dir": str(cdir),
         "train_records": int(len(m_tr)),
         "train_patients": int(m_tr.patient_id.nunique()),
-        "train_pct_of_full_folds_1_8_patients": round(100 * m_tr.patient_id.nunique() / folds_train.patient_id.nunique(), 2),
+        "train_pct_of_full_folds_1_8_patients": round(
+            100 * m_tr.patient_id.nunique() / folds_train.patient_id.nunique(), 2
+        ),
         "train_folds_present": sorted(m_tr.strat_fold.unique().tolist()),
         "val_records": int(len(m_va)),
         "val_patients": int(m_va.patient_id.nunique()),
@@ -144,7 +147,9 @@ for mode, cache_name in [("pilot", "854c862bdc7db347"), ("medium", "dd368375948b
         "patient_overlap_train_val": int(len(set(m_tr.patient_id) & set(m_va.patient_id))),
         "waves_train_shape": list(w_tr.shape),
         "waves_val_shape": list(w_va.shape),
-        "scaler_max_abs_mean_diff": float(np.max(np.abs(mean_ind - np.asarray(scaler_cache["mean"])))),
+        "scaler_max_abs_mean_diff": float(
+            np.max(np.abs(mean_ind - np.asarray(scaler_cache["mean"])))
+        ),
         "scaler_max_abs_std_diff": float(np.max(np.abs(std_ind - np.asarray(scaler_cache["std"])))),
         "scaler_fitted_samples_expected": int(n_samp),
         "scaler_fitted_samples_recorded": int(scaler_cache["fitted_samples_per_lead"]),
@@ -172,16 +177,23 @@ for idx in sample_indices:
     sig, info = wfdb.rdsamp(str(ROOT / "PTB-XL" / m_va.iloc[idx].filename_lr))
     observed_sig_names.add(tuple(info["sig_name"]))
     assert info["fs"] == 100 and info["units"] == ["mV"] * 12
-    assert [s.upper() for s in info["sig_name"]] == [l.upper() for l in LEADS]
-    sample_max_diff = max(sample_max_diff, float(np.max(np.abs(sig.astype(np.float32) - w_va[idx]))))
+    assert [signal.upper() for signal in info["sig_name"]] == [lead.upper() for lead in LEADS]
+    sample_max_diff = max(
+        sample_max_diff, float(np.max(np.abs(sig.astype(np.float32) - w_va[idx])))
+    )
 
 defects_val = defect_table(np.asarray(w_va), pd.Index(m_va.ecg_id))
 ecg_553_defects = defects_val.loc[553].to_dict()
 ecg_553_defects = {k: bool(v) for k, v in ecg_553_defects.items()}
 
 # Check last 10 samples (990:1000) vs preceding 10 samples (980:990) in fold 9
-last10_abs_diff = np.abs(np.asarray(w_va[:, 990:1000, :], dtype=np.float64) - np.asarray(w_va[:, 980:990, :], dtype=np.float64))
-last10_max_abs_jump_553 = float(np.max(np.abs(w_va[row_553, 990:1000, :] - w_va[row_553, 989:990, :])))
+last10_abs_diff = np.abs(
+    np.asarray(w_va[:, 990:1000, :], dtype=np.float64)
+    - np.asarray(w_va[:, 980:990, :], dtype=np.float64)
+)
+last10_max_abs_jump_553 = float(
+    np.max(np.abs(w_va[row_553, 990:1000, :] - w_va[row_553, 989:990, :]))
+)
 
 pid_553 = int(meta_553.patient_id)
 pid_553_ecgs = m_va.loc[m_va.patient_id == pid_553, "ecg_id"].tolist()
@@ -209,9 +221,18 @@ res["ecg_553_and_fold9_quality"] = {
 
 # Check medium checkpoint scaler.json matches cache scaler.json
 for arch in ("cnn_lstm", "fusion_tft"):
-    ckpt_scaler = json.loads((ROOT / f"results/cnn_lstm_fusion_tft_7s3s/medium/checkpoints/{arch}_P0_F0_lr0.0005_h16_e60/scaler.json").read_text())
+    ckpt_scaler = json.loads(
+        (
+            ROOT
+            / "results/cnn_lstm_fusion_tft_7s3s"
+            / "medium"
+            / "checkpoints"
+            / f"{arch}_P0_F0_lr0.0005_h16_e60"
+            / "scaler.json"
+        ).read_text()
+    )
     cache_scaler = json.loads((med_dir / "scaler.json").read_text())
-    res[f"checkpoint_scaler_matches_cache_{arch}"] = (ckpt_scaler == cache_scaler)
+    res[f"checkpoint_scaler_matches_cache_{arch}"] = ckpt_scaler == cache_scaler
 
 OUT.write_text(json.dumps(res, indent=2))
 print(json.dumps(res, indent=2))

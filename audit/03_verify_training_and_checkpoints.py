@@ -1,6 +1,7 @@
 """Audit Step 3: Independently verify training logs, checkpoint selection,
 checkpoint metadata/hashes, eval mode, and live inference vs saved val_predictions.npz.
 """
+
 import hashlib
 import json
 import sys
@@ -34,12 +35,14 @@ const_mean_val_mse_norm = float(np.mean(y_val_norm**2))
 const_mean_val_mae_mV = float(np.mean(np.abs(y_val_phys - mu)))
 const_mean_val_rmse_mV = float(np.sqrt(np.mean((y_val_phys - mu) ** 2)))
 
+
 def sha256(p: Path) -> str:
     h = hashlib.sha256()
     with p.open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
 
 res = {
     "constant_training_mean_val_baseline": {
@@ -54,7 +57,10 @@ meta_val = pd.read_csv(CACHE / "metadata_val.csv")
 row_553 = int(np.flatnonzero(meta_val.ecg_id == 553)[0])
 sample_rows = sorted(set([row_553] + np.linspace(0, len(meta_val) - 1, 25, dtype=int).tolist()))
 
-x_sample_norm = torch.from_numpy(((np.asarray(w_va[sample_rows, :700, :], dtype=np.float32) - mu.astype(np.float32)) / sd.astype(np.float32)))
+x_sample_norm = torch.from_numpy(
+    (np.asarray(w_va[sample_rows, :700, :], dtype=np.float32) - mu.astype(np.float32))
+    / sd.astype(np.float32)
+)
 
 torch.set_num_threads(4)
 
@@ -69,7 +75,7 @@ for arch in ("cnn_lstm", "fusion_tft"):
     hist = pd.read_csv(rdir / "history.csv")
 
     # Find best epochs by different criteria
-    tuples = list(zip(hist["val_patient_macro_mae_mV"], hist["val_rmse_mV"]))
+    tuples = list(zip(hist["val_patient_macro_mae_mV"], hist["val_rmse_mV"], strict=True))
     best_idx_macro = min(range(len(tuples)), key=lambda i: tuples[i])
     best_epoch_macro = int(hist.loc[best_idx_macro, "epoch"])
     best_epoch_mse_norm = int(hist.loc[hist["val_mse_normalized"].idxmin(), "epoch"])
@@ -116,7 +122,9 @@ for arch in ("cnn_lstm", "fusion_tft"):
     model_60.load_state_dict(ckpt_e60["model"])
     idx_553_in_sample = sample_rows.index(row_553)
     with torch.inference_mode():
-        pred_60_553 = model_60(x_sample_norm[idx_553_in_sample : idx_553_in_sample + 1])[0].numpy() * sd + mu
+        pred_60_553 = (
+            model_60(x_sample_norm[idx_553_in_sample : idx_553_in_sample + 1])[0].numpy() * sd + mu
+        )
 
     res["runs"][arch] = {
         "epochs_completed_status": int(status_json["epochs_completed"]),
@@ -135,7 +143,9 @@ for arch in ("cnn_lstm", "fusion_tft"):
         "best_equals_best_through_60": sha_best == sha_b60,
         "best_equals_val_json_sha": sha_best == val_json["checkpoint_sha256"],
         "best_equals_epoch_60_weights": weights_equal_e60,
-        "signature_matches": ckpt_best["signature"] == run_json["signature"] == val_json["run_signature"],
+        "signature_matches": ckpt_best["signature"]
+        == run_json["signature"]
+        == val_json["run_signature"],
         "epoch1_metrics": hist.iloc[0].to_dict(),
         "best_macro_epoch_metrics": hist.iloc[best_idx_macro].to_dict(),
         "best_mse_norm_epoch_metrics": hist.loc[hist["val_mse_normalized"].idxmin()].to_dict(),

@@ -1,13 +1,13 @@
 """Audit Step 1: Independently verify model architectures, tensor dimensions,
 static conditioning behavior, loss functions, and contrastive learning activity.
 """
+
 import importlib.util
 import json
 import sys
 from pathlib import Path
 
 import torch
-from torch.nn import functional as F
 
 ROOT = Path("/Users/omarfaruk/Project/ptbxl-patient-conditioned-ecg-forecasting")
 OUT = ROOT / "audit/outputs/01_architectures.json"
@@ -36,7 +36,16 @@ for tag, sdim, s_a, s_b in [
     ("F1_demo", 4, s1_4, s2_4),
     ("F2_hist", 10, s1_10, s2_10),
 ]:
-    m = build_v3("cnn_lstm", static_dim=sdim, horizon=300, hidden=16, depth=1, dropout=0.2, head_width=128, static_embedding=16).eval()
+    m = build_v3(
+        "cnn_lstm",
+        static_dim=sdim,
+        horizon=300,
+        hidden=16,
+        depth=1,
+        dropout=0.2,
+        head_width=128,
+        static_embedding=16,
+    ).eval()
     params = sum(p.numel() for p in m.parameters())
     cnn_params = sum(p.numel() for p in m.convolutions.parameters())
     lstm_params = sum(p.numel() for p in m.lstm.parameters())
@@ -75,7 +84,16 @@ for tag, sdim, s_a, s_b in [
 
 # Verify LSTM in 7s3s
 for tag, sdim, s_a, s_b in [("F0", 0, None, None), ("F2_hist", 10, s1_10, s2_10)]:
-    m = build_v3("lstm", static_dim=sdim, horizon=300, hidden=16, depth=1, dropout=0.2, head_width=128, static_embedding=16).eval()
+    m = build_v3(
+        "lstm",
+        static_dim=sdim,
+        horizon=300,
+        hidden=16,
+        depth=1,
+        dropout=0.2,
+        head_width=128,
+        static_embedding=16,
+    ).eval()
     with torch.no_grad():
         y1 = m(x_v3, s_a)
         y2 = m(x_v3, s_b) if s_b is not None else y1
@@ -102,14 +120,16 @@ results["study_7s3s"]["fusion_tft_F0"] = {
     "total_params": sum(p.numel() for p in ftft.parameters()),
     "output_shape": list(y_ftft.shape),
     "network_loss_object": type(ftft.network.loss).__name__,
-    "network_loss_sublosses": [type(l).__name__ for l in ftft.network.loss.metrics],
+    "network_loss_sublosses": [type(loss).__name__ for loss in ftft.network.loss.metrics],
     "encoder_attention_shape": list(net_out["encoder_attention"].shape),
     "encoder_variables_shape": list(net_out["encoder_variables"].shape),
     "rejects_static_dim_gt_0": ftft_rejects_static,
 }
 
 # Verify custom TFTForecaster in models/tft.py (static ignored bug!)
-custom_tft = TFTForecaster(static_dim=10, horizon=300, hidden=16, depth=1, dropout=0.2, head_width=128).eval()
+custom_tft = TFTForecaster(
+    static_dim=10, horizon=300, hidden=16, depth=1, dropout=0.2, head_width=128
+).eval()
 with torch.no_grad():
     yt1 = custom_tft(x_v3, s1_10)
     yt2 = custom_tft(x_v3, s2_10)
@@ -149,7 +169,16 @@ for arch in ("lstm", "cnn_lstm"):
         for fusion in ("late", "early"):
             if sdim == 0 and fusion == "early":
                 continue
-            m = leg_mod.Forecaster(arch, static_dim=sdim, horizon=150, hidden=128, depth=2, dropout=0.2, static_embedding=32, fusion=fusion).eval()
+            m = leg_mod.Forecaster(
+                arch,
+                static_dim=sdim,
+                horizon=150,
+                hidden=128,
+                depth=2,
+                dropout=0.2,
+                static_embedding=32,
+                fusion=fusion,
+            ).eval()
             total_p = sum(p.numel() for p in m.parameters())
             proj_p = sum(p.numel() for n, p in m.named_parameters() if n.startswith("projector."))
             with torch.no_grad():
@@ -166,18 +195,31 @@ for arch in ("lstm", "cnn_lstm"):
             }
 
 # Contrastive active gradient test
-m_con = leg_mod.Forecaster("cnn_lstm", static_dim=10, horizon=150, hidden=128, depth=2, dropout=0.2, static_embedding=32, fusion="late").train()
+m_con = leg_mod.Forecaster(
+    "cnn_lstm",
+    static_dim=10,
+    horizon=150,
+    hidden=128,
+    depth=2,
+    dropout=0.2,
+    static_embedding=32,
+    fusion="late",
+).train()
 aug_cfg = {"gain_min": 0.95, "gain_max": 1.05, "jitter_std": 0.01}
 a = m_con.project(leg_mod.augment(x_leg, aug_cfg))
 b = m_con.project(leg_mod.augment(x_leg, aug_cfg))
-aux_diff_patients, anchors_diff = leg_mod.nt_xent(a, b, torch.tensor([101, 102, 103, 104]), temperature=0.1)
+aux_diff_patients, anchors_diff = leg_mod.nt_xent(
+    a, b, torch.tensor([101, 102, 103, 104]), temperature=0.1
+)
 m_con.zero_grad()
 aux_diff_patients.backward()
 proj_grad_norm = float(m_con.projector[0].weight.grad.norm().item())
 rnn_grad_norm = float(m_con.rnn.weight_ih_l0.grad.norm().item())
 static_grad_none = m_con.static_net[0].weight.grad is None
 
-aux_same_patients, anchors_same = leg_mod.nt_xent(a.detach(), b.detach(), torch.tensor([101, 101, 101, 101]), temperature=0.1)
+aux_same_patients, anchors_same = leg_mod.nt_xent(
+    a.detach(), b.detach(), torch.tensor([101, 101, 101, 101]), temperature=0.1
+)
 
 results["legacy_300_150"]["contrastive_nt_xent_test"] = {
     "distinct_patients_loss": float(aux_diff_patients.item()),
@@ -195,23 +237,79 @@ results["legacy_300_150"]["contrastive_nt_xent_test"] = {
 sys.path.insert(0, str(ROOT / "src"))
 from ptbxl_forecast.models import (  # noqa: E402
     CNNForecaster,
-    CNNLSTMForecaster as MainCNNLSTM,
     GatedBaselineCNNLSTM,
-    LSTMForecaster as MainLSTM,
     PatchTSTForecaster,
     TransformerForecaster,
 )
+from ptbxl_forecast.models import CNNLSTMForecaster as MainCNNLSTM  # noqa: E402
+from ptbxl_forecast.models import LSTMForecaster as MainLSTM  # noqa: E402
 
 x_main = torch.randn(2, 700, 24)
 x_gated = torch.randn(2, 700, 36)
 for name, cls, kwargs, inp in [
-    ("cnn", CNNForecaster, {"in_channels": 24, "out_leads": 12, "horizon": 290, "width": 64}, x_main),
-    ("lstm", MainLSTM, {"in_channels": 24, "out_leads": 12, "horizon": 290, "hidden": 64, "layers": 1}, x_main),
-    ("cnn_lstm_L1", MainCNNLSTM, {"in_channels": 24, "out_leads": 12, "horizon": 290, "width": 64, "hidden": 128, "layers": 2}, x_main),
-    ("gated_cnn_lstm_h128", GatedBaselineCNNLSTM, {"in_channels": 24, "out_leads": 12, "horizon": 290, "width": 64, "hidden": 128, "layers": 2}, x_gated),
-    ("gated_cnn_lstm_h256", GatedBaselineCNNLSTM, {"in_channels": 24, "out_leads": 12, "horizon": 290, "width": 64, "hidden": 256, "layers": 2}, x_gated),
-    ("patchtst", PatchTSTForecaster, {"in_channels": 24, "out_leads": 12, "horizon": 290, "history": 700}, x_main),
-    ("transformer", TransformerForecaster, {"in_channels": 24, "out_leads": 12, "horizon": 290, "history": 700}, x_main),
+    (
+        "cnn",
+        CNNForecaster,
+        {"in_channels": 24, "out_leads": 12, "horizon": 290, "width": 64},
+        x_main,
+    ),
+    (
+        "lstm",
+        MainLSTM,
+        {"in_channels": 24, "out_leads": 12, "horizon": 290, "hidden": 64, "layers": 1},
+        x_main,
+    ),
+    (
+        "cnn_lstm_L1",
+        MainCNNLSTM,
+        {
+            "in_channels": 24,
+            "out_leads": 12,
+            "horizon": 290,
+            "width": 64,
+            "hidden": 128,
+            "layers": 2,
+        },
+        x_main,
+    ),
+    (
+        "gated_cnn_lstm_h128",
+        GatedBaselineCNNLSTM,
+        {
+            "in_channels": 24,
+            "out_leads": 12,
+            "horizon": 290,
+            "width": 64,
+            "hidden": 128,
+            "layers": 2,
+        },
+        x_gated,
+    ),
+    (
+        "gated_cnn_lstm_h256",
+        GatedBaselineCNNLSTM,
+        {
+            "in_channels": 24,
+            "out_leads": 12,
+            "horizon": 290,
+            "width": 64,
+            "hidden": 256,
+            "layers": 2,
+        },
+        x_gated,
+    ),
+    (
+        "patchtst",
+        PatchTSTForecaster,
+        {"in_channels": 24, "out_leads": 12, "horizon": 290, "history": 700},
+        x_main,
+    ),
+    (
+        "transformer",
+        TransformerForecaster,
+        {"in_channels": 24, "out_leads": 12, "horizon": 290, "history": 700},
+        x_main,
+    ),
 ]:
     m = cls(**kwargs).eval()
     with torch.no_grad():

@@ -2,6 +2,7 @@
 recalculation of Section 6 & 7 tables, full patient-level recurrence aggregation
 from saved record_maps/*.npz, and damping mechanism diagnostics.
 """
+
 import json
 import sys
 from pathlib import Path
@@ -53,7 +54,11 @@ x_553_std = ((x_553_raw.astype(np.float64) - train_mean) / train_std).astype(np.
 x_tensor = torch.from_numpy(x_553_std)
 
 # Also check 500 Hz vs 100 Hz on ECG 553 end-of-record artifact (last 10 samples at 100 Hz)
-hr_path = ROOT / "PTB-XL" / str(rec_553.filename_lr).replace("records100", "records500").replace("_lr", "_hr")
+hr_path = (
+    ROOT
+    / "PTB-XL"
+    / str(rec_553.filename_lr).replace("records100", "records500").replace("_lr", "_hr")
+)
 hr_553, _ = wfdb.rdsamp(str(hr_path))
 hr_decimated = hr_553[::5, :]  # simple 5x stride comparison
 end10_diff_max = float(np.max(np.abs(raw_553[990:, :] - hr_decimated[990:, :])))
@@ -72,7 +77,9 @@ res = {
 # Baselines on ECG 553
 baselines_553 = {
     "const_train_mean": np.broadcast_to(train_mean, (300, 12)),
-    "record_history_mean": np.broadcast_to(x_553_raw.astype(np.float64).mean(axis=0, keepdims=True), (300, 12)),
+    "record_history_mean": np.broadcast_to(
+        x_553_raw.astype(np.float64).mean(axis=0, keepdims=True), (300, 12)
+    ),
     "persistence_last_sample": np.broadcast_to(x_553_raw[-1:, :].astype(np.float64), (300, 12)),
     "repeat_last_3s_window": x_553_raw[400:700, :].astype(np.float64),
 }
@@ -84,6 +91,7 @@ res["ecg_553_baselines"] = {
     }
     for bname, bpred in baselines_553.items()
 }
+
 
 def waveform_stats(arr: np.ndarray, truth: np.ndarray, mu: np.ndarray) -> dict:
     # arr shape (300, 12)
@@ -104,9 +112,10 @@ def waveform_stats(arr: np.ndarray, truth: np.ndarray, mu: np.ndarray) -> dict:
         "sd_2_3s_mV": float(arr[200:300].std(axis=0, ddof=0).mean()),
     }
 
+
 res["ecg_553_forecast_stats"]["Actual"] = waveform_stats(y_553_true, y_553_true, train_mean)
 
-comp_dir, = (STUDY / "comparison").iterdir()
+(comp_dir,) = (STUDY / "comparison").iterdir()
 patient_peaks_csv = pd.read_csv(comp_dir / "patient_peaks.csv")
 pilot_occ_csv = pd.read_csv(next((PILOT_STUDY / "explanations").glob("*/ecg_553/occlusion.csv")))
 pilot_rec_csv = pd.read_csv(next((PILOT_STUDY / "comparison").iterdir()) / "recurrence.csv")
@@ -135,7 +144,8 @@ for arch, label in [("cnn_lstm", "CNN-LSTM"), ("fusion_tft", "TFT")]:
         saved_pred_553 = vp["prediction"][row_553].astype(np.float64)
         all_preds = vp["prediction"].astype(np.float64)
 
-    # Scratch temporal occlusion (12 x 70 masks), checking single-lead single-interval mask isolation
+    # Scratch temporal occlusion (12 x 70 masks), checking single-lead
+    # single-interval mask isolation.
     sens_mV = np.zeros((12, 70), dtype=np.float64)
     sens_via_norm_diff_mV = np.zeros((12, 70), dtype=np.float64)
     lead_violation_max_mV = 0.0
@@ -153,21 +163,33 @@ for arch, label in [("cnn_lstm", "CNN-LSTM"), ("fusion_tft", "TFT")]:
                 outside[start : start + 10, l_idx] = False
                 assert not outside.any(), f"Unintended input modification at ({l_idx}, {start})"
 
-                # Measure physical lead-relation violation introduced on limb leads when masking one lead
+                # Measure physical lead-relation violation when masking a limb lead.
                 if l_idx in (0, 1, 2, 3, 4, 5):
-                    m_phys = masked[start : start + 10, :6].numpy().astype(np.float64) * train_std[:6] + train_mean[:6]
+                    m_phys = (
+                        masked[start : start + 10, :6].numpy().astype(np.float64) * train_std[:6]
+                        + train_mean[:6]
+                    )
                     i_v, ii_v = m_phys[:, 0], m_phys[:, 1]
-                    rels = [m_phys[:, 2] - (ii_v - i_v), m_phys[:, 3] - (-(i_v + ii_v) / 2), m_phys[:, 4] - (i_v - ii_v / 2), m_phys[:, 5] - (ii_v - i_v / 2)]
-                    lead_violation_max_mV = max(lead_violation_max_mV, max(float(np.abs(r).max()) for r in rels))
+                    rels = [
+                        m_phys[:, 2] - (ii_v - i_v),
+                        m_phys[:, 3] - (-(i_v + ii_v) / 2),
+                        m_phys[:, 4] - (i_v - ii_v / 2),
+                        m_phys[:, 5] - (ii_v - i_v / 2),
+                    ]
+                    lead_violation_max_mV = max(
+                        lead_violation_max_mV, max(float(np.abs(r).max()) for r in rels)
+                    )
 
                 pred_m_std = model(masked[None])[0].numpy().astype(np.float64)
                 pred_m_mV = pred_m_std * train_std + train_mean
                 sens_mV[l_idx, j_idx] = float(np.abs(pred_m_mV - base_mV).mean())
-                sens_via_norm_diff_mV[l_idx, j_idx] = float(np.abs((pred_m_std - base_std) * train_std).mean())
+                sens_via_norm_diff_mV[l_idx, j_idx] = float(
+                    np.abs((pred_m_std - base_std) * train_std).mean()
+                )
 
     # Compare against saved CSV and saved 553.npz
     csv_mat = pd.read_csv(REPORT_DIR / f"{arch}_sensitivity_mV.csv", index_col=0).to_numpy()
-    saved_map_dir, = (comp_dir / "record_maps" / arch).iterdir()
+    (saved_map_dir,) = (comp_dir / "record_maps" / arch).iterdir()
     with np.load(saved_map_dir / "553.npz") as sm:
         npz_mat = sm["forecast_change_mV"]
 
@@ -185,7 +207,9 @@ for arch, label in [("cnn_lstm", "CNN-LSTM"), ("fusion_tft", "TFT")]:
 
     res["occlusion"][arch] = {
         "best_pt_tensors_equal_best_through_60": best_tensors_equal_b60,
-        "max_abs_diff_scratch_vs_norm_diff_mV": float(np.max(np.abs(sens_mV - sens_via_norm_diff_mV))),
+        "max_abs_diff_scratch_vs_norm_diff_mV": float(
+            np.max(np.abs(sens_mV - sens_via_norm_diff_mV))
+        ),
         "max_abs_diff_scratch_vs_report_csv_mV": float(np.max(np.abs(sens_mV - csv_mat))),
         "max_abs_diff_scratch_vs_saved_553_npz_mV": float(np.max(np.abs(sens_mV - npz_mat))),
         "strongest_lead": LEADS[pk_l],
@@ -222,16 +246,23 @@ for arch, label in [("cnn_lstm", "CNN-LSTM"), ("fusion_tft", "TFT")]:
     assert len(other_patients) == 1941
 
     # Check both 60-epoch peak reference and 2-epoch pilot reference
-    pilot_sub = pilot_occ_csv.loc[pilot_occ_csv.model == label].pivot(
-        index="lead", columns="start_sample", values="forecast_change_mV"
-    ).loc[LEADS, STARTS].to_numpy()
+    pilot_sub = (
+        pilot_occ_csv.loc[pilot_occ_csv.model == label]
+        .pivot(index="lead", columns="start_sample", values="forecast_change_mV")
+        .loc[LEADS, STARTS]
+        .to_numpy()
+    )
     pii, pjj = np.where(pilot_sub == pilot_sub.max())
     pilot_lead, pilot_start = LEADS[pii[0]], int(STARTS[pjj[0]])
 
     final_time_matches = sum(1 for _, _, _, s in other_patients if s == 690)
-    final_lead_time_matches = sum(1 for _, _, l, s in other_patients if s == 690 and l == LEADS[pk_l])
+    final_lead_time_matches = sum(
+        1 for _, _, lead, s in other_patients if s == 690 and lead == LEADS[pk_l]
+    )
     pilot_time_matches = sum(1 for _, _, _, s in other_patients if s == pilot_start)
-    pilot_lead_time_matches = sum(1 for _, _, l, s in other_patients if s == pilot_start and l == pilot_lead)
+    pilot_lead_time_matches = sum(
+        1 for _, _, lead, s in other_patients if s == pilot_start and lead == pilot_lead
+    )
 
     res["patient_recurrence"][arch] = {
         "total_fold9_patients": len(patient_peak_records),
@@ -253,7 +284,11 @@ for arch, label in [("cnn_lstm", "CNN-LSTM"), ("fusion_tft", "TFT")]:
 
     # ECG 553 forecast stats
     fstats = waveform_stats(saved_pred_553, y_553_true, train_mean)
-    fstats["sd_retention_pct"] = 100.0 * fstats["lead_avg_sd_pop_mV"] / res["ecg_553_forecast_stats"]["Actual"]["lead_avg_sd_pop_mV"]
+    fstats["sd_retention_pct"] = (
+        100.0
+        * fstats["lead_avg_sd_pop_mV"]
+        / res["ecg_553_forecast_stats"]["Actual"]["lead_avg_sd_pop_mV"]
+    )
     fstats["max_abs_diff_live_vs_saved_npz_mV"] = float(np.max(np.abs(base_mV - saved_pred_553)))
     res["ecg_553_forecast_stats"][label] = fstats
 

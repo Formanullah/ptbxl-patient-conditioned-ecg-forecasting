@@ -2,10 +2,12 @@
 four baselines (constant training mean, record history mean, persistence, repeat window),
 per-lead metrics, horizon-third temporal SDs, and generate diagnostic plots.
 """
+
 import json
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -50,7 +52,10 @@ baselines = {
 actual_sd = y_va.std(axis=1, ddof=0).mean(axis=1)  # per-record lead-avg temporal SD
 
 res = {
-    "fold10_artifacts_present_in_7s3s": list(str(p.relative_to(ROOT)) for p in (ROOT / "results/cnn_lstm_fusion_tft_7s3s").rglob("*test*")),
+    "fold10_artifacts_present_in_7s3s": list(
+        str(p.relative_to(ROOT))
+        for p in (ROOT / "results/cnn_lstm_fusion_tft_7s3s").rglob("*test*")
+    ),
     "records": int(len(y_va)),
     "unique_patients": int(len(np.unique(pids))),
     "actual_sd_summary": {
@@ -106,13 +111,15 @@ for arch, label in [("cnn_lstm", "CNN-LSTM"), ("fusion_tft", "TFT")]:
     sd_h2 = pred[:, 100:200, :].std(axis=1, ddof=0).mean(axis=1)
     sd_h3 = pred[:, 200:300, :].std(axis=1, ddof=0).mean(axis=1)
 
-    df_m = pd.DataFrame({
-        "patient_id": pids,
-        "ratio": ratio,
-        "mae": rec_mae,
-        "mse": rec_mse,
-        "rmse": rec_rmse,
-    })
+    df_m = pd.DataFrame(
+        {
+            "patient_id": pids,
+            "ratio": ratio,
+            "mae": rec_mae,
+            "mse": rec_mse,
+            "rmse": rec_rmse,
+        }
+    )
     pat_m = df_m.groupby("patient_id", as_index=False).agg(
         ratio=("ratio", "mean"), mae=("mae", "mean"), mse=("mse", "mean")
     )
@@ -144,7 +151,9 @@ for arch, label in [("cnn_lstm", "CNN-LSTM"), ("fusion_tft", "TFT")]:
         "median_pred_sd_0_1s_mV": float(np.median(sd_h1)),
         "median_pred_sd_1_2s_mV": float(np.median(sd_h2)),
         "median_pred_sd_2_3s_mV": float(np.median(sd_h3)),
-        "median_dist_from_train_mean_mV": float(np.median(np.abs(pred - train_mean).mean(axis=(1, 2)))),
+        "median_dist_from_train_mean_mV": float(
+            np.median(np.abs(pred - train_mean).mean(axis=(1, 2)))
+        ),
     }
 
     res["comparisons_vs_baselines"][label] = {}
@@ -156,9 +165,13 @@ for arch, label in [("cnn_lstm", "CNN-LSTM"), ("fusion_tft", "TFT")]:
             "record_wins_rmse": int(np.sum(rec_rmse < b_rmse)),
             "record_win_pct_rmse": float(100 * np.mean(rec_rmse < b_rmse)),
             "patient_wins_mae": int(np.sum(pat_m["mae"].to_numpy() < pat_b["mae"].to_numpy())),
-            "patient_win_pct_mae": float(100 * np.mean(pat_m["mae"].to_numpy() < pat_b["mae"].to_numpy())),
+            "patient_win_pct_mae": float(
+                100 * np.mean(pat_m["mae"].to_numpy() < pat_b["mae"].to_numpy())
+            ),
             "patient_wins_rmse": int(np.sum(pat_m["rmse"].to_numpy() < pat_b["rmse"].to_numpy())),
-            "patient_win_pct_rmse": float(100 * np.mean(pat_m["rmse"].to_numpy() < pat_b["rmse"].to_numpy())),
+            "patient_win_pct_rmse": float(
+                100 * np.mean(pat_m["rmse"].to_numpy() < pat_b["rmse"].to_numpy())
+            ),
         }
 
     # Per-lead breakdown
@@ -167,17 +180,21 @@ for arch, label in [("cnn_lstm", "CNN-LSTM"), ("fusion_tft", "TFT")]:
         act_l_sd = y_va[:, :, j].std(axis=1, ddof=0)
         prd_l_sd = pred[:, :, j].std(axis=1, ddof=0)
         ratio_l = prd_l_sd / np.where(act_l_sd > 1e-12, act_l_sd, np.nan)
-        lead_rows.append({
-            "model": label,
-            "lead": lead,
-            "mae_mV": float(np.abs(err[:, :, j]).mean()),
-            "rmse_mV": float(np.sqrt(np.mean(err[:, :, j] ** 2))),
-            "const_mean_mae_mV": float(np.abs(base_const[:, :, j] - y_va[:, :, j]).mean()),
-            "const_mean_rmse_mV": float(np.sqrt(np.mean((base_const[:, :, j] - y_va[:, :, j]) ** 2))),
-            "median_actual_sd_mV": float(np.nanmedian(act_l_sd)),
-            "median_pred_sd_mV": float(np.nanmedian(prd_l_sd)),
-            "median_sd_ratio": float(np.nanmedian(ratio_l)),
-        })
+        lead_rows.append(
+            {
+                "model": label,
+                "lead": lead,
+                "mae_mV": float(np.abs(err[:, :, j]).mean()),
+                "rmse_mV": float(np.sqrt(np.mean(err[:, :, j] ** 2))),
+                "const_mean_mae_mV": float(np.abs(base_const[:, :, j] - y_va[:, :, j]).mean()),
+                "const_mean_rmse_mV": float(
+                    np.sqrt(np.mean((base_const[:, :, j] - y_va[:, :, j]) ** 2))
+                ),
+                "median_actual_sd_mV": float(np.nanmedian(act_l_sd)),
+                "median_pred_sd_mV": float(np.nanmedian(prd_l_sd)),
+                "median_sd_ratio": float(np.nanmedian(ratio_l)),
+            }
+        )
 
 lead_df = pd.DataFrame(lead_rows)
 lead_df.to_csv(OUT_LEADS, index=False)
@@ -190,11 +207,17 @@ for _, row in existing_summary.iterrows():
     if u == "record":
         diff_med = abs(row["median"] - res["models"][m]["record_sd_ratio"]["median"])
         diff_mae = abs(row["model_mae"] - res["models"][m]["record_mae_mV"])
-        diff_win = abs(row["wins_mae"] - res["comparisons_vs_baselines"][m]["const_train_mean"]["record_wins_mae"])
+        diff_win = abs(
+            row["wins_mae"]
+            - res["comparisons_vs_baselines"][m]["const_train_mean"]["record_wins_mae"]
+        )
     else:
         diff_med = abs(row["median"] - res["models"][m]["patient_sd_ratio"]["median"])
         diff_mae = abs(row["model_mae"] - res["models"][m]["patient_macro_mae_mV"])
-        diff_win = abs(row["wins_mae"] - res["comparisons_vs_baselines"][m]["const_train_mean"]["patient_wins_mae"])
+        diff_win = abs(
+            row["wins_mae"]
+            - res["comparisons_vs_baselines"][m]["const_train_mean"]["patient_wins_mae"]
+        )
     res["matches_existing_validation_damping_summary"][f"{u}_{m}"] = {
         "median_ratio_abs_diff": float(diff_med),
         "mae_abs_diff": float(diff_mae),
@@ -216,33 +239,58 @@ for ax, h, title, be_macro, be_mse in [
     (axes[0], h_cnn, "CNN-LSTM (hidden=16, 1,500 train pts)", 5, 13),
     (axes[1], h_tft, "FusionTFT (hidden=16, 1,500 train pts)", 38, 55),
 ]:
-    ax.plot(h["epoch"], h["train_mse_normalized"], label="Train MSE (norm)", color="#1f77b4", lw=1.6)
+    ax.plot(
+        h["epoch"], h["train_mse_normalized"], label="Train MSE (norm)", color="#1f77b4", lw=1.6
+    )
     ax.plot(h["epoch"], h["val_mse_normalized"], label="Val MSE (norm)", color="#d62728", lw=1.6)
-    ax.axhline(res["baselines"]["const_train_mean"]["record_rmse_mV"] ** 0 + 1.0744210718828693 - 1.0,
-               ls=":", color="0.4", label="Const-mean val MSE (1.074)")
-    ax.axvline(be_macro, ls="--", color="#2ca02c", lw=1.2, label=f"Selected ep {be_macro} (macro MAE)")
+    ax.axhline(
+        res["baselines"]["const_train_mean"]["record_rmse_mV"] ** 0 + 1.0744210718828693 - 1.0,
+        ls=":",
+        color="0.4",
+        label="Const-mean val MSE (1.074)",
+    )
+    ax.axvline(
+        be_macro, ls="--", color="#2ca02c", lw=1.2, label=f"Selected ep {be_macro} (macro MAE)"
+    )
     ax.axvline(be_mse, ls="-.", color="#9467bd", lw=1.2, label=f"Min val MSE ep {be_mse}")
     ax.set_title(title, fontsize=10.5, weight="bold")
     ax.set_xlabel("Epoch")
     ax.set_ylabel("Normalized MSE")
     ax.set_ylim(0.83, 1.12)
     ax.legend(fontsize=8, frameon=False)
-fig.suptitle("Audit Fig 1: 60-Epoch Training vs Validation Curves (7s->3s Medium Study)", weight="bold")
+fig.suptitle(
+    "Audit Fig 1: 60-Epoch Training vs Validation Curves (7s->3s Medium Study)", weight="bold"
+)
 fig.savefig(FIG_DIR / "01_training_curves_60epoch.png", dpi=200)
 plt.close(fig)
 
 # Plot 2: Fold-9 SD ratio distributions and MAE vs baselines
 fig, axes = plt.subplots(1, 2, figsize=(11, 4.3), layout="constrained")
 bins = np.linspace(0, 0.6, 50)
-axes[0].hist(rec_ratios_for_plot["CNN-LSTM"], bins=bins, alpha=0.65, label="CNN-LSTM (med 0.105)", color="#225d87")
-axes[0].hist(rec_ratios_for_plot["TFT"], bins=bins, alpha=0.65, label="TFT (med 0.050)", color="#a64b22")
+axes[0].hist(
+    rec_ratios_for_plot["CNN-LSTM"],
+    bins=bins,
+    alpha=0.65,
+    label="CNN-LSTM (med 0.105)",
+    color="#225d87",
+)
+axes[0].hist(
+    rec_ratios_for_plot["TFT"], bins=bins, alpha=0.65, label="TFT (med 0.050)", color="#a64b22"
+)
 axes[0].axvline(1.0, color="black", ls=":", label="Actual SD (1.0)")
 axes[0].set_xlabel("Predicted / Actual Temporal SD Ratio")
 axes[0].set_ylabel("Fold-9 ECGs (n = 2,183)")
 axes[0].set_title("Dataset-Wide Temporal SD Retention")
 axes[0].legend(fontsize=8.5, frameon=False)
 
-b_labels = ["Const Train\nMean", "Rec Hist\nMean", "Persistence\n(Last Sample)", "Repeat 3s\nWindow", "CNN-LSTM\n(ep 5)", "TFT\n(ep 38)"]
+b_labels = [
+    "Const Train\nMean",
+    "Rec Hist\nMean",
+    "Persistence\n(Last Sample)",
+    "Repeat 3s\nWindow",
+    "CNN-LSTM\n(ep 5)",
+    "TFT\n(ep 38)",
+]
 b_vals = [
     res["baselines"]["const_train_mean"]["record_mae_mV"],
     res["baselines"]["record_history_mean"]["record_mae_mV"],
@@ -256,10 +304,14 @@ bars = axes[1].bar(b_labels, b_vals, color=colors)
 axes[1].set_ylabel("Fold-9 Record MAE (mV)")
 axes[1].set_title("Fold-9 MAE vs Causal Baselines")
 axes[1].tick_params(axis="x", labelsize=8)
-for b, v in zip(bars, b_vals):
-    axes[1].text(b.get_x() + b.get_width() / 2, v + 0.002, f"{v:.4f}", ha="center", va="bottom", fontsize=7.5)
+for b, v in zip(bars, b_vals, strict=True):
+    axes[1].text(
+        b.get_x() + b.get_width() / 2, v + 0.002, f"{v:.4f}", ha="center", va="bottom", fontsize=7.5
+    )
 axes[1].set_ylim(0, max(b_vals) * 1.15)
-fig.suptitle("Audit Fig 2: Fold-9 Damping & Baseline Comparison (2,183 ECGs / 1,942 Patients)", weight="bold")
+fig.suptitle(
+    "Audit Fig 2: Fold-9 Damping & Baseline Comparison (2,183 ECGs / 1,942 Patients)", weight="bold"
+)
 fig.savefig(FIG_DIR / "02_validation_damping_distributions.png", dpi=200)
 plt.close(fig)
 

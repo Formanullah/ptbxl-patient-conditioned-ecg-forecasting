@@ -1,9 +1,10 @@
 """Audit Step 6: Extract and verify text, tables, images, and speaker notes from
 reports/presentation/PTBXL_ECG_forecasting.pptx and reports/explainability/explainability.tex.
 """
+
 import json
-import zipfile
 import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 ROOT = Path("/Users/omarfaruk/Project/ptbxl-patient-conditioned-ecg-forecasting")
@@ -16,6 +17,7 @@ NS = {
     "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
 }
 
+
 def extract_texts(root: ET.Element) -> list[str]:
     lines = []
     for p in root.findall(".//a:p", NS):
@@ -23,6 +25,7 @@ def extract_texts(root: ET.Element) -> list[str]:
         if txt:
             lines.append(txt)
     return lines
+
 
 def extract_tables(root: ET.Element) -> list[list[list[str]]]:
     tables = []
@@ -35,6 +38,7 @@ def extract_tables(root: ET.Element) -> list[list[list[str]]]:
             rows.append(cells)
         tables.append(rows)
     return tables
+
 
 slides_data = []
 with zipfile.ZipFile(PPTX, "r") as zf:
@@ -58,23 +62,28 @@ with zipfile.ZipFile(PPTX, "r") as zf:
                         notes_text = extract_texts(ET.fromstring(zf.read(npath)))
                 elif "image" in rtype:
                     images.append(target)
-        slides_data.append({
-            "slide_number": idx,
-            "texts": extract_texts(root),
-            "tables": extract_tables(root),
-            "images": images,
-            "notes": notes_text,
-        })
+        slides_data.append(
+            {
+                "slide_number": idx,
+                "texts": extract_texts(root),
+                "tables": extract_tables(root),
+                "images": images,
+                "notes": notes_text,
+            }
+        )
 
 res = {
     "total_slides": len(slides_data),
     "slides_24_33_34": [s for s in slides_data if s["slide_number"] in (24, 33, 34)],
     "slide_summaries": [
-        {"slide_number": s["slide_number"], "title_lines": s["texts"][:3]}
-        for s in slides_data
+        {"slide_number": s["slide_number"], "title_lines": s["texts"][:3]} for s in slides_data
     ],
     "explainability_tex": (ROOT / "reports/explainability/explainability.tex").read_text(),
 }
 
 OUT.write_text(json.dumps(res, indent=2))
-print(json.dumps({"total_slides": len(slides_data), "slides_24_33_34": res["slides_24_33_34"]}, indent=2))
+print(
+    json.dumps(
+        {"total_slides": len(slides_data), "slides_24_33_34": res["slides_24_33_34"]}, indent=2
+    )
+)
