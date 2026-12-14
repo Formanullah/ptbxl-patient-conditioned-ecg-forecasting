@@ -8,6 +8,9 @@ profile: research_100hz_large_medium
 
 data:
   cache: data/research_100hz_large_medium_p0
+  history_seconds: 7.0
+  horizon_seconds: 3.0
+  
 
 subset:
   mode: large
@@ -24,4 +27,5 @@ paths:
 
   cache: data/study_v3_large
   results: results
+
 
