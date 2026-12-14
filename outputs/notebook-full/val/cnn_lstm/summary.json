@@ -1,0 +1,9 @@
+{
+  "mae": 0.0879069002970251,
+  "dtw_mae": 0.07479494265413518,
+  "template_mae": 0.13161770031387765,
+  "beat_timing_ms": 265.482437046456,
+  "records": 2179,
+  "patients": 1938,
+  "models_averaged": 1
+}

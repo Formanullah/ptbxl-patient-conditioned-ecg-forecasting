@@ -1,0 +1,2 @@
+patient_id,ecgs,mean_mae_mV,peak_in_final_100ms
+10977,1,0.052984751760959625,1.0

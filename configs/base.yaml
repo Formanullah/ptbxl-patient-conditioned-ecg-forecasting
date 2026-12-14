@@ -16,7 +16,7 @@ data:
   workers: 8                  # processes for reading files and computing sn4
 
 training:
-  epochs: 100
+  epochs: 120
   patience: 5                 # stop after this many epochs without validation improvement
   batch_size: 64
   lr: 0.001

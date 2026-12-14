@@ -1,0 +1,221 @@
+{
+  "fold10_artifacts_present_in_7s3s": [
+    "results/cnn_lstm_fusion_tft_7s3s/source/467dae752d5b534e/run_tests.py"
+  ],
+  "records": 2183,
+  "unique_patients": 1942,
+  "actual_sd_summary": {
+    "mean": 0.17905784249889078,
+    "median": 0.16571259750197564,
+    "q1": 0.1379361293290276,
+    "q3": 0.1993345218937281
+  },
+  "baselines": {
+    "const_train_mean": {
+      "record_mae_mV": 0.11435316208032917,
+      "record_rmse_mV": 0.23650829091654207,
+      "patient_macro_mae_mV": 0.11384195261497426,
+      "patient_macro_rmse_mV": 0.20901983063684332
+    },
+    "record_history_mean": {
+      "record_mae_mV": 0.12112838237008003,
+      "record_rmse_mV": 0.23971868162424345,
+      "patient_macro_mae_mV": 0.12047983500671663,
+      "patient_macro_rmse_mV": 0.2151092237253726
+    },
+    "persistence_last_sample": {
+      "record_mae_mV": 0.1604125075232479,
+      "record_rmse_mV": 0.31433133371044536,
+      "patient_macro_mae_mV": 0.16036683426088577,
+      "patient_macro_rmse_mV": 0.2632352623714296
+    },
+    "repeat_last_3s_window": {
+      "record_mae_mV": 0.17094083330027227,
+      "record_rmse_mV": 0.32630626304786536,
+      "patient_macro_mae_mV": 0.17078607639358706,
+      "patient_macro_rmse_mV": 0.29702115614109853
+    }
+  },
+  "models": {
+    "CNN-LSTM": {
+      "record_sd_ratio": {
+        "mean": 0.11608173964183019,
+        "median": 0.10470663716019708,
+        "q1": 0.07792298268536917,
+        "q3": 0.14221010654655258,
+        "iqr": 0.06428712386118342,
+        "min": 0.023838670392397582,
+        "max": 0.5582782291631259,
+        "pct_below_0.10": 45.48786074209803,
+        "pct_below_0.25": 96.88502061383417,
+        "pct_below_0.50": 99.9541914796152,
+        "pct_below_1.00": 100.0
+      },
+      "patient_sd_ratio": {
+        "mean": 0.11622404356978097,
+        "median": 0.1053081887709692,
+        "q1": 0.07944024513555736,
+        "q3": 0.1421886348243488,
+        "iqr": 0.06274838968879143,
+        "min": 0.023838670392397582,
+        "max": 0.5582782291631259,
+        "pct_below_0.10": 44.79917610710608,
+        "pct_below_0.25": 97.16786817713697,
+        "pct_below_0.50": 99.94850669412976,
+        "pct_below_1.00": 100.0
+      },
+      "record_mae_mV": 0.11372448690469686,
+      "record_rmse_mV": 0.235646626385408,
+      "patient_macro_mae_mV": 0.113136356250778,
+      "patient_macro_rmse_mV": 0.20800855267457777,
+      "median_pred_sd_0_1s_mV": 0.02091338556107157,
+      "median_pred_sd_1_2s_mV": 0.010743514811607832,
+      "median_pred_sd_2_3s_mV": 0.00934785151006167,
+      "median_dist_from_train_mean_mV": 0.013234605737905898
+    },
+    "TFT": {
+      "record_sd_ratio": {
+        "mean": 0.06529050053397749,
+        "median": 0.04975792663242065,
+        "q1": 0.03392468961193695,
+        "q3": 0.07699545045412745,
+        "iqr": 0.0430707608421905,
+        "min": 0.006948365810064875,
+        "max": 0.4752036133168086,
+        "pct_below_0.10": 84.37929454878608,
+        "pct_below_0.25": 98.57993586807147,
+        "pct_below_0.50": 100.0,
+        "pct_below_1.00": 100.0
+      },
+      "patient_sd_ratio": {
+        "mean": 0.06561474223317275,
+        "median": 0.05027426268797698,
+        "q1": 0.03477726483390876,
+        "q3": 0.07727846525556782,
+        "iqr": 0.042501200421659065,
+        "min": 0.006948365810064875,
+        "max": 0.4752036133168086,
+        "pct_below_0.10": 84.19155509783728,
+        "pct_below_0.25": 98.66117404737385,
+        "pct_below_0.50": 100.0,
+        "pct_below_1.00": 100.0
+      },
+      "record_mae_mV": 0.1091952440271168,
+      "record_rmse_mV": 0.23355443992749678,
+      "patient_macro_mae_mV": 0.10866924503351948,
+      "patient_macro_rmse_mV": 0.2062771445319427,
+      "median_pred_sd_0_1s_mV": 0.006190856156642041,
+      "median_pred_sd_1_2s_mV": 0.002483946616971359,
+      "median_pred_sd_2_3s_mV": 0.002759289021805835,
+      "median_dist_from_train_mean_mV": 0.011237239860562288
+    }
+  },
+  "comparisons_vs_baselines": {
+    "CNN-LSTM": {
+      "const_train_mean": {
+        "record_wins_mae": 1247,
+        "record_win_pct_mae": 57.12322491983509,
+        "record_wins_rmse": 1391,
+        "record_win_pct_rmse": 63.719651855245075,
+        "patient_wins_mae": 1135,
+        "patient_win_pct_mae": 58.44490216271885,
+        "patient_wins_rmse": 1258,
+        "patient_win_pct_rmse": 64.77857878475798
+      },
+      "record_history_mean": {
+        "record_wins_mae": 1836,
+        "record_win_pct_mae": 84.10444342647733,
+        "record_wins_rmse": 1948,
+        "record_win_pct_rmse": 89.23499770957399,
+        "patient_wins_mae": 1669,
+        "patient_win_pct_mae": 85.94232749742532,
+        "patient_wins_rmse": 1756,
+        "patient_win_pct_rmse": 90.42224510813594
+      },
+      "persistence_last_sample": {
+        "record_wins_mae": 1648,
+        "record_win_pct_mae": 75.49244159413651,
+        "record_wins_rmse": 2052,
+        "record_win_pct_rmse": 93.9990838295923,
+        "patient_wins_mae": 1493,
+        "patient_win_pct_mae": 76.87950566426365,
+        "patient_wins_rmse": 1834,
+        "patient_win_pct_rmse": 94.43872296601442
+      },
+      "repeat_last_3s_window": {
+        "record_wins_mae": 2103,
+        "record_win_pct_mae": 96.33531836921667,
+        "record_wins_rmse": 2128,
+        "record_win_pct_rmse": 97.48053137883646,
+        "patient_wins_mae": 1884,
+        "patient_win_pct_mae": 97.01338825952625,
+        "patient_wins_rmse": 1899,
+        "patient_win_pct_rmse": 97.78578784757983
+      }
+    },
+    "TFT": {
+      "const_train_mean": {
+        "record_wins_mae": 1841,
+        "record_win_pct_mae": 84.33348602840128,
+        "record_wins_rmse": 1568,
+        "record_win_pct_rmse": 71.82775996335319,
+        "patient_wins_mae": 1655,
+        "patient_win_pct_mae": 85.22142121524202,
+        "patient_wins_rmse": 1415,
+        "patient_win_pct_rmse": 72.86302780638518
+      },
+      "record_history_mean": {
+        "record_wins_mae": 1967,
+        "record_win_pct_mae": 90.10535959688501,
+        "record_wins_rmse": 1962,
+        "record_win_pct_rmse": 89.87631699496106,
+        "patient_wins_mae": 1768,
+        "patient_win_pct_mae": 91.04016477857878,
+        "patient_wins_rmse": 1758,
+        "patient_win_pct_rmse": 90.52523171987642
+      },
+      "persistence_last_sample": {
+        "record_wins_mae": 1797,
+        "record_win_pct_mae": 82.31791113147045,
+        "record_wins_rmse": 2109,
+        "record_win_pct_rmse": 96.61016949152543,
+        "patient_wins_mae": 1626,
+        "patient_win_pct_mae": 83.72811534500515,
+        "patient_wins_rmse": 1880,
+        "patient_win_pct_rmse": 96.80741503604531
+      },
+      "repeat_last_3s_window": {
+        "record_wins_mae": 2115,
+        "record_win_pct_mae": 96.88502061383417,
+        "record_wins_rmse": 2131,
+        "record_win_pct_rmse": 97.61795693999083,
+        "patient_wins_mae": 1893,
+        "patient_win_pct_mae": 97.4768280123584,
+        "patient_wins_rmse": 1902,
+        "patient_win_pct_rmse": 97.94026776519053
+      }
+    }
+  },
+  "matches_existing_validation_damping_summary": {
+    "record_CNN-LSTM": {
+      "median_ratio_abs_diff": 8.326672684688674e-17,
+      "mae_abs_diff": 5.551115123125783e-17,
+      "wins_diff": 0
+    },
+    "record_TFT": {
+      "median_ratio_abs_diff": 4.85722573273506e-17,
+      "mae_abs_diff": 0.0,
+      "wins_diff": 0
+    },
+    "patient_CNN-LSTM": {
+      "median_ratio_abs_diff": 0.0,
+      "mae_abs_diff": 0.0,
+      "wins_diff": 0
+    },
+    "patient_TFT": {
+      "median_ratio_abs_diff": 8.326672684688674e-17,
+      "mae_abs_diff": 8.326672684688674e-17,
+      "wins_diff": 0
+    }
+  }
+}

@@ -1,0 +1,410 @@
+{
+  "total_slides": 34,
+  "slides_24_33_34": [
+    {
+      "slide_number": 24,
+      "texts": [
+        "EXPLAINABILITY",
+        "The model learned when to trust the repeated beats \u2014 and relies on the last second of history",
+        "Gradient saliency and decomposition: 6 fold-9 models (hidden 256, trained on folds 1\u20138), 400 fold-9 records; ablations: Phase 18",
+        "24",
+        "Saliency: 70% within the last 1 s of history; at QRS (\u00b150 ms) only half the level elsewhere \u2192 slow waves drive the network",
+        "Gate: mean 0.26; 0.36 \u2192 0.16 across the horizon; tracks periodicity (\u03c1 = 0.47)",
+        "Ablations: no gate \u2192 +16 \u00b5V MAE (full sn4 beats); sn4 as input only \u2192 timing 264 ms (= no sn4) \u2014 slide 25",
+        "The ECG-only CNN-LSTM and TFT occlusion comparison appears on slides 33\u201334."
+      ],
+      "tables": [],
+      "images": [
+        "../media/image16.png",
+        "../media/image17.png"
+      ],
+      "notes": [
+        "PURPOSE",
+        "Explain what the model learned, using methods appropriate to this architecture, and be explicit about what was not done.",
+        "KEY INTERPRETATION",
+        "Decomposition (top): the forecast is literally gate \u00d7 sn4 + correction. In the example, the gated term carries the QRS complexes (shrunk), while the correction carries the slow baseline drift.",
+        "Saliency (bottom left): gradient of the first 500 ms of the lead-II forecast with respect to the history. Seventy percent of the residual-channel saliency falls in the final second, and saliency at QRS complexes is about half that elsewhere: the network's own pathway relies on slow waves and the recent level, while beat structure enters through the sn4 skip path.",
+        "Ablations are the causal evidence: give sn4 only as an input channel (no skip path) and the network ignores it (timing 264 ms, like no sn4). Remove the gate and beats come through at full amplitude, matching sn4 on shape but costing 16 \u00b5V MAE.",
+        "DISCUSSION POINTS",
+        "Requested methods not used, and why: SHAP \u2014 KernelSHAP over 8,400 input values per record is computationally infeasible on CPU, and gradient saliency is the standard alternative for differentiable sequence models. Attention maps \u2014 the final model has no attention; the Transformer was not carried into the final phase.",
+        "NOT ON THE SLIDE",
+        "The explainability analysis is descriptive and post hoc (added for this presentation), using out-of-sample fold-9 models of the hidden-256 variant, which shares the final model's mechanism.",
+        "Baseline channels receive 48% of the total saliency, consistent with the importance of the slow component.",
+        "LIKELY QUESTIONS",
+        "Q: Does the gate know when sn4 is wrong?",
+        "A: Only partly: its correlation with sn4's own error is weak (\u03c1 = \u22120.11), versus 0.47 with history periodicity. That is why the model is slightly worse than L1 for irregular rhythms.",
+        "Q: Is saliency reliable?",
+        "A: Gradient saliency is noisy per record; the conclusions here are averages over 400 records and 6 models, and are corroborated by the ablations."
+      ]
+    },
+    {
+      "slide_number": 33,
+      "texts": [
+        "EXPLAINABILITY \u00b7 ECG-ONLY COMPARISON",
+        "Both forecasts were most sensitive to the final 100 ms",
+        "PTB-XL fold 9, ECG 553. Both 60-epoch runs used raw ECG history (P0/F0).",
+        "33",
+        "CNN-LSTM: The final interval on aVR produced the largest response. The final window accounted for 86.8% of summed sensitivity.",
+        "TFT: Lead I peaked in the same interval. Only 10.4% of summed sensitivity fell there, with responses spread across earlier history.",
+        "Other patients: The final window ranked first in 1,795 of 1,941 (92.5%) for CNN-LSTM and 905 (46.6%) for TFT."
+      ],
+      "tables": [],
+      "images": [
+        "../media/image20.png"
+      ],
+      "notes": [
+        "We restored the best validation checkpoints, epoch 5 for CNN-LSTM and epoch 38 for TFT. Each run completed 60 epochs. Each cell replaces 100 ms on one input lead. Averaging absolute voltage changes over 300 future samples and 12 output leads gives mV. Each other patient receives one vote after averaging their ECG maps. Requiring the same lead as well gave 195 matches on aVR and 41 on lead I. The older TFT rate of 0.6% used the early window from the pilot. Sources: ecg_553_occlusion_60epoch_metrics.csv, patient_recurrence.csv and the two sensitivity matrices."
+      ]
+    },
+    {
+      "slide_number": 34,
+      "texts": [
+        "EXPLAINABILITY \u00b7 ECG-ONLY COMPARISON",
+        "Both forecasts varied much less than the recorded ECG",
+        "ECG 553, three-second forecast. Waveform variation is measured within each lead, then averaged across the 12 leads.",
+        "34",
+        "Signal",
+        "Variance (mV\u00b2)",
+        "SD (mV)",
+        "Peak-to-peak (mV)",
+        "MAE (mV)",
+        "RMSE (mV)",
+        "Actual future",
+        "0.0261665",
+        "0.148513",
+        "1.270333",
+        "\u2014",
+        "\u2014",
+        "CNN-LSTM",
+        "0.0002271",
+        "0.014077",
+        "0.093281",
+        "0.086738",
+        "0.163301",
+        "TFT",
+        "0.0000351",
+        "0.005097",
+        "0.025383",
+        "0.087485",
+        "0.162535",
+        "CNN-LSTM retained 9.5% of the actual temporal SD and TFT retained 3.4%. A constant per-lead training mean gave MAE of 0.086033 mV.",
+        "Masking measures forecast sensitivity. MAE and RMSE measure agreement with the actual future. F0 uses ECG alone, so the effect of patient conditioning remains open."
+      ],
+      "tables": [
+        [
+          [
+            "Signal",
+            "Variance (mV\u00b2)",
+            "SD (mV)",
+            "Peak-to-peak (mV)",
+            "MAE (mV)",
+            "RMSE (mV)"
+          ],
+          [
+            "Actual future",
+            "0.0261665",
+            "0.148513",
+            "1.270333",
+            "\u2014",
+            "\u2014"
+          ],
+          [
+            "CNN-LSTM",
+            "0.0002271",
+            "0.014077",
+            "0.093281",
+            "0.086738",
+            "0.163301"
+          ],
+          [
+            "TFT",
+            "0.0000351",
+            "0.005097",
+            "0.025383",
+            "0.087485",
+            "0.162535"
+          ]
+        ]
+      ],
+      "images": [],
+      "notes": [
+        "Both models produced low-amplitude, time-varying forecasts. Their mean absolute distances from the per-lead training mean were about 0.0105 and 0.0107 mV. A damped forecast can respond weakly to a mask. This single ECG cannot establish the cause or show collapse across patients. Averaging the perturbation over all future leads and times can dilute a local response. Lower MAE and lower RMSE favored different models on this record. Source: forecast_verification.csv, calculated from saved fold-9 predictions and targets."
+      ]
+    }
+  ],
+  "slide_summaries": [
+    {
+      "slide_number": 1,
+      "title_lines": [
+        "Forecasting the 12-lead ECG on PTB-XL",
+        "What can be predicted, and how to measure it",
+        "Dataset: PTB-XL v1.0.3 \u00b7 21,799 ten-second 12-lead ECGs \u00b7 18,869 patients \u00b7 100 Hz"
+      ]
+    },
+    {
+      "slide_number": 2,
+      "title_lines": [
+        "PROBLEM STATEMENT",
+        "Task: given 7 s of 12-lead ECG, forecast the next 2.9 s \u2014 in raw millivolts",
+        "Sources: Phase 0, Phase 3 (D3.4) reports"
+      ]
+    },
+    {
+      "slide_number": 3,
+      "title_lines": [
+        "RESEARCH QUESTIONS",
+        "Seven questions, each answered by a pre-registered phase",
+        "3"
+      ]
+    },
+    {
+      "slide_number": 4,
+      "title_lines": [
+        "RQ1 \u00b7 FORECASTING FEASIBILITY",
+        "Beat shape is highly predictable; beat timing is the bottleneck",
+        "Source: Phase 0 (non-learned baselines and oracles, 19,489 records, folds 1\u20139)"
+      ]
+    },
+    {
+      "slide_number": 5,
+      "title_lines": [
+        "DATASET OVERVIEW",
+        "19,571 clean development records from 16,945 patients; the acquisition device drives difficulty",
+        "Source: Phase 2 report (folds 1\u20139; fold 10 metadata were not examined)"
+      ]
+    },
+    {
+      "slide_number": 6,
+      "title_lines": [
+        "DATA QUALITY",
+        "Two cleaning decisions: exclude 30 defect records, trim a 100 ms conversion artefact",
+        "Source: Phase 1.5 and Phase 3 reports (D3.1, D3.4)"
+      ]
+    },
+    {
+      "slide_number": 7,
+      "title_lines": [
+        "DATA LEAKAGE PREVENTION",
+        "Patient-level official folds; fold 10 sealed in code; every input transform must be causal",
+        "Source: Phase 4 and Phase 8 reports (D4.x, D8.2)"
+      ]
+    },
+    {
+      "slide_number": 8,
+      "title_lines": [
+        "RQ4 \u00b7 PREPROCESSING COMPARISON",
+        "Preprocessing barely matters: one lossless input transform adopted, everything else rejected",
+        "Source: Phase 5 report (ridge tier: 20 variants; CNN tier: 3\u20136 seeds each; fold 9) and Phase 18 ablation"
+      ]
+    },
+    {
+      "slide_number": 9,
+      "title_lines": [
+        "RQ3 \u00b7 EVALUATION FRAMEWORK",
+        "Every pointwise metric ranks a 50 ms-late perfect ECG below a flat line \u2192 MAE + three gatekeepers",
+        "Source: Phase 6 report (14 metrics scored against 6 axioms on controlled probe forecasts)"
+      ]
+    },
+    {
+      "slide_number": 10,
+      "title_lines": [
+        "RQ4 \u00b7 DATASET SIZE",
+        "More data improves MAE with diminishing returns \u2014 and does nothing for rhythm",
+        "Source: Phase 7 report (CNN reference, nested patient subsets, 3 seeds each, fold 9)"
+      ]
+    },
+    {
+      "slide_number": 11,
+      "title_lines": [
+        "RQ5 \u00b7 MODEL DEVELOPMENT ROADMAP",
+        "Five families, one protocol: same input, same L1 loss, same stopping, same statistics",
+        "Source: Phase 9 pre-registration and report; Phase 10 (objectives)"
+      ]
+    },
+    {
+      "slide_number": 12,
+      "title_lines": [
+        "RQ5 \u00b7 LSTM",
+        "LSTM: smallest and plausible, but the least accurate learned model",
+        "Source: Phase 9 report; fold 9, 6 seeds; compare_runs 95% CIs"
+      ]
+    },
+    {
+      "slide_number": 13,
+      "title_lines": [
+        "RQ5 \u00b7 CNN-LSTM",
+        "CNN-LSTM: most accurate under L1 (\u22127.9% MAE vs CNN) but its beats are misshapen",
+        "Source: Phase 9 report; fold 9 (6 seeds) and 9-fold CV (3 seeds \u00d7 9 folds)"
+      ]
+    },
+    {
+      "slide_number": 14,
+      "title_lines": [
+        "RQ5 \u00b7 PATCHTST",
+        "PatchTST (CPU-reduced): CNN-level accuracy at the highest cost",
+        "Source: Phase 9 report; fold 9, 6 seeds; measured compute (slide 26)"
+      ]
+    },
+    {
+      "slide_number": 15,
+      "title_lines": [
+        "RQ5 \u00b7 TRANSFORMER",
+        "Encoder-decoder Transformer: second-best MAE and generalises, but slow and unstable across seeds",
+        "Source: Phase 9 report; fold 9 (6 seeds), 9-fold CV; measured compute"
+      ]
+    },
+    {
+      "slide_number": 16,
+      "title_lines": [
+        "RQ6 \u00b7 TRAINING OBJECTIVES",
+        "Gating the repeat-beats forecast is the only change that improves accuracy AND plausibility",
+        "Source: Phase 10 report; chart: fold 9, 6 seeds; table: 9-fold CV, 3-seed ensembles"
+      ]
+    },
+    {
+      "slide_number": 17,
+      "title_lines": [
+        "RQ6 \u00b7 FINAL MODEL ARCHITECTURE",
+        "sn4-gated CNN-LSTM: the network learns how far to trust the repeated beats, step by step and lead by lead",
+        "Sources: src/ptbxl_forecast/models/gated_baseline.py; Phase 0 (sn4), Phase 10 (objective), Phase 11 (settings), Phase 16 (frozen hidden-128 configuration)"
+      ]
+    },
+    {
+      "slide_number": 18,
+      "title_lines": [
+        "RQ6 \u00b7 HYPERPARAMETER TUNING",
+        "Only a larger LSTM lowered MAE \u2014 and every setting that lowered MAE less forecast sharper, better-timed beats",
+        "Source: Phase 11 report (stage A: internal holdout, seed 42, one change at a time; stage B: fold 9, 6 vs 6 runs); Phase 12 (9-fold CV); D12.1"
+      ]
+    },
+    {
+      "slide_number": 19,
+      "title_lines": [
+        "STATISTICAL RELIABILITY",
+        "Training randomness decides sub-\u00b5V verdicts \u2192 6 runs per arm, run-and-patient bootstrap",
+        "Source: Phase 8 (calibration on 18 seeded runs per configuration), Phases 11, 12, 17"
+      ]
+    },
+    {
+      "slide_number": 20,
+      "title_lines": [
+        "RQ7 \u00b7 ROBUSTNESS",
+        "Stable across folds, devices, quality strata and noise; it breaks for AF/flutter and a missing lead II",
+        "Source: Phase 12 report \u2014 strata: OOF folds 1\u20139, 3-seed ensembles, patient-cluster bootstrap; perturbations: fold 9, 6 models. Analysed the hidden-256 variant (\u2248 1 \u00b5V MAE from final)"
+      ]
+    },
+    {
+      "slide_number": 21,
+      "title_lines": [
+        "ERROR ANALYSIS",
+        "Errors concentrate in irregular rhythms, pacing, hypertrophy and baseline wander",
+        "Sources: Phases 12, 14, 15 (OOF folds 1\u20139). Regression on the hidden-256 variant (\u00b11 \u00b5V); periodicity recomputed for the final model"
+      ]
+    },
+    {
+      "slide_number": 22,
+      "title_lines": [
+        "LEAD-LEVEL ANALYSIS",
+        "Errors scale with lead amplitude: aVL easiest, V2\u2013V3 hardest; the final model is best on every lead",
+        "Source: recomputed from OOF forecasts of the final configuration (hidden 128), folds 1\u20139, 3-seed ensembles per fold"
+      ]
+    },
+    {
+      "slide_number": 23,
+      "title_lines": [
+        "PHYSIOLOGICAL PLAUSIBILITY",
+        "Right number of beats in roughly the right places \u2014 but damped, and limb-lead relations break",
+        "Sources: Phase 13 (OOF, hidden-256 variant); examples recomputed for the final model (fold 9 OOF)"
+      ]
+    },
+    {
+      "slide_number": 24,
+      "title_lines": [
+        "EXPLAINABILITY",
+        "The model learned when to trust the repeated beats \u2014 and relies on the last second of history",
+        "Gradient saliency and decomposition: 6 fold-9 models (hidden 256, trained on folds 1\u20138), 400 fold-9 records; ablations: Phase 18"
+      ]
+    },
+    {
+      "slide_number": 25,
+      "title_lines": [
+        "RQ7 \u00b7 ABLATIONS",
+        "The sn4 skip path carries the timing skill; the gate trades beat shape for MAE",
+        "Source: Phase 18 report \u2014 fold 9, 6 seeds per arm, compare_runs (ablation \u2212 final, 95% CI). Analysed the hidden-256 variant; ensemble MAE"
+      ]
+    },
+    {
+      "slide_number": 26,
+      "title_lines": [
+        "COMPUTE EFFICIENCY",
+        "The final model trains faster than three of four families; inference cost is dominated by computing sn4",
+        "\u2020Training min/run: measured during experiments (4 CPU threads, shared 40-core machine). RAM and inference: measured for this deck, random weights, 4 threads"
+      ]
+    },
+    {
+      "slide_number": 27,
+      "title_lines": [
+        "HELD-OUT TEST (FOLD 10, RUN ONCE)",
+        "The frozen final model reproduced its cross-validation result on 1,904 unseen patients",
+        "Source: Phase 17 report; models frozen with SHA-256 hashes before unsealing; compare_runs on 6 runs per arm"
+      ]
+    },
+    {
+      "slide_number": 28,
+      "title_lines": [
+        "FINAL MODEL COMPARISON",
+        "Only the sn4-gated CNN-LSTM is better than the L1 models on every criterion; sn4 still owns morphology",
+        "Accuracy/shape/timing: fold 9 single-model mean of 6 seeds (comparable across all rows). Generalisation: 9-fold CV MAE / fold 10. Costs: slide 26"
+      ]
+    },
+    {
+      "slide_number": 29,
+      "title_lines": [
+        "KEY RESEARCH DECISIONS",
+        "Twelve decisions determined the outcome; each is logged with alternatives and evidence",
+        "Source: DECISION_LOG.md (D0\u2013D17)"
+      ]
+    },
+    {
+      "slide_number": 30,
+      "title_lines": [
+        "CONCLUSIONS",
+        "The objective, not data, preprocessing or architecture, was the bottleneck \u2014 gating repeated beats unlocks it",
+        "30"
+      ]
+    },
+    {
+      "slide_number": 31,
+      "title_lines": [
+        "LIMITATIONS AND THREATS TO VALIDITY",
+        "What the evidence does not show \u2014 and how each threat was contained",
+        "Sources: FINAL_REPORT.md \u00a76 and \u00a78; Phases 9, 10, 12, 16, 17 reports; README (reproducibility)"
+      ]
+    },
+    {
+      "slide_number": 32,
+      "title_lines": [
+        "FUTURE WORK",
+        "Five directions that follow directly from the evidence",
+        "32"
+      ]
+    },
+    {
+      "slide_number": 33,
+      "title_lines": [
+        "EXPLAINABILITY \u00b7 ECG-ONLY COMPARISON",
+        "Both forecasts were most sensitive to the final 100 ms",
+        "PTB-XL fold 9, ECG 553. Both 60-epoch runs used raw ECG history (P0/F0)."
+      ]
+    },
+    {
+      "slide_number": 34,
+      "title_lines": [
+        "EXPLAINABILITY \u00b7 ECG-ONLY COMPARISON",
+        "Both forecasts varied much less than the recorded ECG",
+        "ECG 553, three-second forecast. Waveform variation is measured within each lead, then averaged across the 12 leads."
+      ]
+    }
+  ],
+  "explainability_tex": "\\documentclass[11pt,a4paper]{article}\n\\usepackage[margin=21mm]{geometry}\n\\usepackage{graphicx,booktabs}\n\\setlength{\\parindent}{0pt}\n\\setlength{\\parskip}{5pt}\n\\begin{document}\n\\section*{What changed the forecast for ECG 553?}\nBoth models responded most strongly to the last 100\\,ms of the seven-second history. CNN-LSTM concentrated its response near the forecast boundary. TFT also responded to earlier intervals.\n\n\\textbf{Experiment.} Both raw, ECG-only (P0/F0) runs completed 60 epochs. Validation selected epoch 5 for CNN-LSTM and epoch 38 for the Temporal Fusion Transformer (TFT). Both predicted the same 300 future samples on 12 leads of PTB-XL validation ECG 553 (fold 9, 100\\,Hz).\n\\begin{center}\n\\includegraphics[width=.90\\linewidth]{ecg_553_60epoch/ecg_553_occlusion_60epoch.pdf}\n\\end{center}\n\\textbf{Figure 1.} Each cell masks one 100\\,ms interval on one observed lead using that lead's preceding 100\\,ms mean (training mean for the first interval). The shared linear scale gives the mean absolute voltage change across all 3,600 forecast values. Cyan squares mark the maximum of each panel. The peak was 0.014504\\,mV on aVR for CNN-LSTM and 0.002579\\,mV on lead I for TFT, both at 6.90--7.00\\,s.\n\n\\textbf{Temporal concentration.} Summed across input leads, the final interval accounted for 86.8\\% of the sum of all 840 sensitivities for CNN-LSTM and 10.4\\% for TFT. Mean cell sensitivities were 0.00007755 and 0.00011264\\,mV, respectively. These shares describe the distribution of measured perturbation responses; the individual mask effects need not add up to a joint intervention.\n\\newpage\n\\section*{Waveform variation and forecast accuracy}\n\\begin{center}\\begin{tabular}{lrrrrr}\n\\toprule\nSignal & Variance & SD & Peak-to-peak & MAE & RMSE\\\\\n & mV$^2$ & mV & mV & mV & mV\\\\\\midrule\nActual future & 0.0261665 & 0.148513 & 1.270333 & -- & --\\\\\nCNN-LSTM & 0.0002271 & 0.014077 & 0.093281 & 0.086738 & 0.163301\\\\\nTFT & 0.0000351 & 0.005097 & 0.025383 & 0.087485 & 0.162535\\\\\\bottomrule\n\\end{tabular}\\end{center}\nFor each lead we measured population variance, SD and range over the 300 future samples, then averaged each statistic across leads. This removes between-lead offsets from measures of temporal variation. MAE and RMSE compare each forecast with the true future over all 3,600 matched values.\n\n\\textbf{How flat were the forecasts?} CNN-LSTM retained 9.5\\% of the actual mean temporal SD and TFT retained 3.4\\%. Their mean absolute departures from the per-lead training-history mean were 0.01046 and 0.01074\\,mV. Always forecasting those training means would give MAE 0.086033\\,mV on this record. Both forecasts varied over time, but their amplitudes were strongly damped. Flat forecasts and small mask responses coexist here. One record cannot establish that damping causes low sensitivity or that either model collapsed across patients. Averaging over 12 output leads and three seconds can also dilute localized changes.\n\n\\textbf{Units.} The ECG header declares mV on every lead. Forecasts were inverse-scaled for scoring. If $z$ is a standardized forecast, lead $j$ has voltage $\\mu_j+\\sigma_j z_j$. Subtracting two forecasts cancels $\\mu_j$, so each masked difference was multiplied by its output lead's training SD $\\sigma_j$ before averaging absolute changes. Heatmap values therefore have units of mV.\n\n\\textbf{Patient-level verification.} We checked the peak table against the recurrence CSV. Each patient contributes one peak after averaging maps over their ECGs. Excluding ECG 553's patient leaves 1,941 other fold-9 patients. The final window was strongest for 1,795 (92.5\\%) with CNN-LSTM and 905 (46.6\\%) with TFT. Requiring the example's lead as well gave 195 on aVR (10.0\\%) and 41 on lead I (2.1\\%). The older count of 12 TFT patients (0.6\\%) used the two-epoch example's 0.20--0.30\\,s window as its reference.\n\n\\textbf{Interpretation and scope.} Occlusion measures changes to the model's forecast. Accuracy compares that forecast with measured ECG voltage. On ECG 553 CNN-LSTM had lower MAE and TFT had lower RMSE. The heatmaps alone cannot rank predictive accuracy or establish clinical importance. The rates above describe timing recurrence on validation patients. F0 supplies only ECG history, so this experiment cannot determine the effects of demographic or patient-history conditioning.\n\\end{document}\n"
+}

@@ -14,7 +14,7 @@ __pycache__/
 /PTB-XL/
 /data/
 /experiments/
-/outputs/
+#/outputs/
 
 # Results of earlier experiments kept locally
 /results/
