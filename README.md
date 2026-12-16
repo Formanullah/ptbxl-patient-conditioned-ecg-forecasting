@@ -177,21 +177,290 @@ and historical configuration. Their code targets the older 7 s to 3 s pipeline o
 `origin/main`. The [saved source snapshot](notebooks/Transformers/results/primary_7s3s_v3_h100/source/3c75119e21ae9da6/)
 contains the dynamics training code used by those notebooks.
 
+## Model equations and references
+
+These are the equations for the original seven forecasts, before the Week 8
+PatchTST and TFT additions. The publications below describe underlying methods
+or related architectures; the exact ECG implementations are documented in this
+repository. Let $X\in\mathbb{R}^{N\times L}$ be the observed ECG and
+$Y\in\mathbb{R}^{H\times L}$ the future, with $N=700$, $H=290$ and $L=12$ by
+default at 100 Hz. Let $B(X)$ be the `sn4` forecast.
+
+### Flat and SN4 baselines
+
+[`flat`](src/baselines.py) repeats the median of each observed lead for every
+forecast step: $\widehat Y_{t,\ell}=\operatorname{median}_{0\le i<N}X_{i,\ell}$.
+The median minimizes the sum of absolute deviations among constant forecasts on
+the observed history. This is not a last-value persistence forecast.
+
+[`sn4`](src/baselines.py) adapts the seasonal-naive method described by
+[Hyndman and Athanasopoulos, *Forecasting: Principles and Practice*, §5.2](https://otexts.com/fpp3/toolbox.html#sec-simple-methods).
+The four-cycle ECG variant is described in the project's
+[Phase 0 preregistration](https://github.com/Formanullah/ptbxl-patient-conditioned-ecg-forecasting/blob/0fb3c33/reports/phase0_feasibility/PREREGISTRATION.md).
+[Makowski et al. (2021), *NeuroKit2*](https://doi.org/10.3758/s13428-020-01516-y)
+is the citation for the ECG cleaning and lead II R-peak detection, not for SN4.
+
+1. Let $D_{i,\ell}$ be the mean-centered first difference of $X$ and
+   $n=N-1$. The code computes the following autocorrelation via FFT, then
+   divides by $A(0)$ when positive:
+
+   $$
+   A(j)=\frac{1}{n-j}\sum_{\ell=1}^{L}\sum_{i=0}^{n-j-1}D_{i,\ell}D_{i+j,\ell}.
+   $$
+
+2. The maximizing lag $j^*$ is searched from 25 to $\min(\lfloor n/2\rfloor,200)$
+   samples, narrowed to about $[0.75m,1.25m]$ when at least two valid R–R
+   intervals give a median $m$. If the neighboring values have negative
+   curvature, the lag is refined to the fractional period below; otherwise $P=j^*$.
+
+   $$
+   P=j^*+\operatorname{clip}\!\left(\frac{A(j^*-1)-A(j^*+1)}
+   {2[A(j^*-1)-2A(j^*)+A(j^*+1)]},-0.5,0.5\right).
+   $$
+
+3. For zero-based $t=0,\ldots,H-1$, align up to four previous cycles at the
+   same phase. $I_X$ linearly interpolates the observed samples after clipping
+   the index to $[0,N-1]$. Each $m_k$ is the per-lead mean over the corresponding
+   observed cycle, with rounded sample boundaries; $m_0$ is the latest cycle's
+   mean. The loop stops before the first cycle with any $s_k(t)<0$:
+
+   $$
+   s_k(t)=N+t-P\left(\left\lceil\frac{t+1}{P}\right\rceil+k\right),
+   \qquad
+   B(X)_t=m_0+\frac{1}{K}\sum_{k=0}^{K-1}\big[I_X(s_k(t))-m_k\big].
+   $$
+
+   If none can be included, the code wraps a single cycle using
+   $I_X(N-P+(t\bmod P))$.
+
+### CNN–LSTM, additive SN4, and gated SN4
+
+[`cnn_lstm`, `additive`, and `gated`](src/models/cnn_lstm.py) share an encoder
+design, but are trained separately. The encoder has two 1D convolutions, each
+with width 64, kernel size 7, stride 2, padding 3 and a GELU activation.
+They reduce $700\rightarrow350\rightarrow175$ time steps. A two-layer LSTM with
+hidden size 128 summarizes the sequence. Use
+[Hochreiter and Schmidhuber (1997), *Long Short-Term Memory*](https://doi.org/10.1162/neco.1997.9.8.1735)
+for LSTM, [Gers et al. (2000), *Learning to Forget*](https://doi.org/10.1162/089976600300015015)
+for the forget gate, and [Hendrycks and Gimpel, *Gaussian Error Linear Units*](https://arxiv.org/abs/1606.08415)
+for $\operatorname{GELU}(x)=x\Phi(x)$, where $\Phi$ is the standard normal CDF.
+[Donahue et al. (CVPR 2015), *Long-term Recurrent Convolutional Networks*](https://arxiv.org/abs/1411.4389)
+is a related CNN–LSTM architecture for visual sequences, not the source of these ECG layers.
+
+For each convolution, with input $Z$ zero-padded outside its time range and
+kernel $K$, the output at step $u$ and channel $c$ is:
+
+$$
+Z'_{u,c}=\operatorname{GELU}\!\left(b_c+
+\sum_d\sum_{j=0}^{6}K_{c,d,j}Z_{2u+j-3,d}\right),
+$$
+
+where $d$ indexes input channels.
+
+For either LSTM layer, let $a_u$ be its input at encoded step $u$ (the
+convolution output for layer 1, the previous layer's hidden state for layer 2).
+Writing $v_u=[a_u;h_{u-1}]$, the equations in
+[PyTorch's `nn.LSTM` documentation](https://docs.pytorch.org/docs/stable/generated/torch.nn.LSTM.html)
+can be written with combined input and recurrent weights:
+
+$$
+i_u=\sigma(W_i v_u+b_i),\quad f_u=\sigma(W_f v_u+b_f),\quad
+o_u=\sigma(W_o v_u+b_o),\quad g_u=\tanh(W_g v_u+b_g),
+$$
+
+$$
+c_u=f_u\odot c_{u-1}+i_u\odot g_u,\qquad h_u=o_u\odot\tanh(c_u).
+$$
+
+Let $h$ be the final hidden output of the top LSTM. The linear heads map it to
+$H\times L=3480$ values each, reshaped into a waveform and (when enabled) a gate:
+
+$$
+R(h)=\operatorname{reshape}_{H\times L}(W_rh+b_r),\qquad
+G(h)=\operatorname{reshape}_{H\times L}\big(\sigma(W_{\text{gate}}h+b_{\text{gate}})\big).
+$$
+
+| Model | Forecast | Exact project source |
+|---|---|---|
+| `cnn_lstm` | $\widehat Y=R(h)$ | [Phase 9 architecture](https://github.com/Formanullah/ptbxl-patient-conditioned-ecg-forecasting/blob/0fb3c33/reports/phase9_models/PREREGISTRATION.md) |
+| `additive` | $\widehat Y=B(X)+R(h)$ | [Phase 11 additive ablation](https://github.com/Formanullah/ptbxl-patient-conditioned-ecg-forecasting/commit/c07f5d4) |
+| `gated` | $\widehat Y=G(h)\odot B(X)+R(h)$ | [Phase 10 gated architecture](https://github.com/Formanullah/ptbxl-patient-conditioned-ecg-forecasting/blob/0fb3c33/reports/phase10_objectives/PREREGISTRATION.md#objectives) |
+
+The additive model learns what to add to the repeated waveform. The gated model
+can also attenuate it independently at each future sample and lead. The gate is
+computed from the observed history, not the future or SN4 itself. It scales only
+SN4, so the forecast is not a convex average of SN4 and the correction. The
+historical studies used different input channels; the current encoder uses the
+12 observed leads.
+
+#### Worked example: how the correction and gate are learned
+
+Think of SN4 as a first draft. Suppose it predicts **0.20 mV** for one lead at one
+future sample. If the true training value is **0.35 mV**, the additive correction
+that would match that example is **+0.15 mV**. The model does not get that number
+as a separate target: it takes the 128 numbers in the history summary $h$ and
+computes its own correction as a weighted sum plus a bias.
+
+The gated model has a second linear layer with its own weights and biases.
+For example, if the gate had just two input features, $[2,1]$, with weights
+$[0.7,-0.3]$ and zero bias, its weighted sum would be $2(0.7)+1(-0.3)=1.1$.
+Applying sigmoid gives a gate of about **0.75**. The actual layer uses all 128
+features and calculates a separate gate for each of the 290 samples and 12 leads.
+
+| Model | Example calculation for a learned correction of +0.10 mV | Forecast |
+|---|---|---|
+| `additive` (no gate) | Full SN4 + correction: $0.20+0.10$ | 0.30 mV |
+| `gated` (gate of 0.75) | Scaled SN4 + correction: $0.75(0.20)+0.10$ | 0.25 mV |
+
+The gate scales SN4, not the correction. A gate near 1 keeps almost all of SN4;
+a gate near 0 leaves almost all of the prediction to the correction. The models
+are trained separately, so their learned corrections need not be the same.
+During training, backpropagation updates the encoder and the heads based on
+the **final forecast's error**. There is no separate target for either head.
+For the additive model, this is equivalent to learning the residual
+$Y-B(X)$ under the same loss. For the gated model, the gate and correction
+are learned jointly, and the loss does not require any particular split
+between them. At prediction time, neither head sees the future.
+
+### Transformer
+
+[`transformer`](src/models/transformer.py) uses scaled dot-product and multi-head
+attention from [Vaswani et al. (2017), *Attention Is All You Need*, Eq. (1)
+and §3.2.2](https://arxiv.org/html/1706.03762v7#S3.SS2). For each head:
+
+$$
+\operatorname{Attention}(Q,K,V)=\operatorname{softmax}
+\left(\frac{QK^\top}{\sqrt{d_k}}\right)V.
+$$
+
+The ECG architecture is a [Phase 9 adaptation](https://github.com/Formanullah/ptbxl-patient-conditioned-ecg-forecasting/blob/0fb3c33/reports/phase9_models/PREREGISTRATION.md):
+flatten each non-overlapping 10-sample block across all 12 leads, project to 128
+features, and add its learned position $p_i$. A three-layer encoder reads the 70
+history tokens; a two-layer decoder reads 29 learned future queries $q_j$ and
+cross-attends to the encoder output. Each attention layer uses eight heads
+($d_k=16$); layer normalization is applied before the sublayers, and the
+feed-forward blocks use ReLU with inner width 512. Each decoder output $d_j$
+is projected back to 120 values:
+
+$$
+s_i=W_e\operatorname{vec}(X_{10i:10(i+1)})+b_e+p_i,\qquad
+d_{0:29}=\operatorname{Decoder}(q_{0:29},\operatorname{Encoder}(s_{0:70})),\qquad
+\widehat Y_{10j:10(j+1)}=\operatorname{reshape}_{10\times12}(W_od_j+b_o).
+$$
+
+Unlike the original translation model, this decoder does not consume shifted
+true outputs or previous predictions. It runs without a causal decoder mask
+and predicts all 29 blocks in parallel from learned queries and observed ECG.
+[Carion et al. (2020), DETR](https://arxiv.org/abs/2005.12872) is a related
+example of learned decoder queries, not the ECG architecture. This model is
+not [PatchTST](https://arxiv.org/abs/2211.14730): its tokens mix leads and
+its architecture includes a decoder.
+
+### Training and forecast blend
+
+The shared trainer uses pointwise mean absolute error in [`train.py`](src/train.py),
+with [AdamW (Loshchilov and Hutter, ICLR 2019)](https://arxiv.org/abs/1711.05101).
+For a batch of $M$ records, the objective is:
+
+$$
+\mathcal L=\frac{1}{MHL}\sum_{b=1}^{M}\sum_{t=0}^{H-1}\sum_{\ell=1}^{L}
+\left|\widehat Y_{b,t,\ell}-Y_{b,t,\ell}\right|.
+$$
+
+[`forecaster.py`](src/forecaster.py) averages the predictions of all available seeds
+for each model: $\overline Y_m=\frac{1}{S_m}\sum_{s=1}^{S_m}\widehat Y_{m,s}$.
+`blend` does not train a new network. With the default
+[configuration](configs/base.yaml), it takes the weighted combination:
+
+$$
+\widehat Y_{\mathrm{blend}}=0.9\overline Y_{\mathrm{additive}}+
+0.1\overline Y_{\mathrm{gated}}.
+$$
+
+[Bates and Granger (1969), *The Combination of Forecasts*](https://doi.org/10.1057/jors.1969.103)
+is the general reference. The specific weights are documented in the project's
+[weekly improvement report](https://github.com/Formanullah/ptbxl-patient-conditioned-ecg-forecasting/blob/0fb3c33/reports/weekly_improvement/REPORT.tex):
+the choice was made during development, not validated on an independent test.
+
 ## Metrics
 
-All are lower-is-better and averaged per patient first, so patients with many records
-do not dominate.
+All four [metrics](src/metrics.py) are lower-is-better. Each is computed per ECG
+record, then averaged across records within each patient, then across patients.
+This stops patients with many records from dominating. Missing scores are
+excluded from the average for that metric.
 
-| Metric | Measures |
-|---|---|
-| `mae` | Average voltage error (mV). Not an accuracy percentage |
-| `dtw_mae` | Voltage error after allowing a ±100 ms time shift (mV) |
-| `template_mae` | Difference of the median heartbeat shape (mV) |
-| `beat_timing_ms` | Distance between predicted and true heartbeats (ms; 300 = no beats) |
+| Metric | What it asks | Unit |
+|---|---|---|
+| `mae` | How far off are the voltages at the exact same times? | mV |
+| `dtw_mae` | How similar are the full waveforms after allowing small timing shifts? | mV |
+| `template_mae` | How close are the shape and amplitude of the typical beats? | mV |
+| `beat_timing_ms` | How far apart are the detected heartbeat times? | ms |
 
-MAE alone favours smooth forecasts: a sharp beat predicted slightly late is penalized
-twice (missed beat + wrong beat), so a flat line can score better than a real-looking
-beat. Always compare all four.
+### Pointwise MAE (`mae`)
+
+Take the absolute difference between prediction and truth for every sample and
+lead, then average the differences. With the default forecast this is the mean
+of $290\times12$ voltage errors, not an accuracy percentage. A sharp beat that
+arrives late can be penalized twice: once where the beat should be and again
+where it appears.
+
+### Aligned waveform error (`dtw_mae`)
+
+Dynamic time warping (DTW) compares one lead at a time. It finds an alignment
+from the first samples to the last samples that minimizes the sum of absolute
+voltage differences. Matches stay in time order, but one sample can match
+multiple nearby samples. A matched pair may be no more than **10 samples
+(100 ms at 100 Hz)** apart. This allows local timing adjustments, not just
+one shift of the whole waveform.
+
+For each lead, divide the minimum total cost by the forecast length (**290**
+samples by default), not by the number of matched pairs. Then average the
+12 lead scores. This is still a voltage error, not the size of the timing shift.
+
+### Typical heartbeat error (`template_mae`)
+
+For both beat-based metrics, detect R-peaks on **lead II** separately for the
+true and predicted futures. The observed history is prepended to each future
+for detection, but only peaks in the forecast window are counted.
+
+1. On each side, take a **70-sample window** around each R-peak: 25 samples
+   before it and 45 starting at it. Use all 12 leads and discard peaks whose
+   windows would extend outside the forecast window.
+2. Line up the windows at their R-peaks and take the median at each sample and
+   lead to form one typical beat. For each lead, subtract its template voltage
+   **8 samples (80 ms)** before the peak to remove the baseline level.
+3. Average the absolute difference between the true and predicted templates
+   over all $70\times12$ values. The R-peak alignment makes this a measure of
+   typical beat shape and amplitude, not when the beats occurred.
+
+If there is a complete true beat but no complete predicted beat, compare the
+true template with a flat zero template. If there is no complete true beat,
+the metric is undefined (`NaN`) for that record.
+
+### R-peak timing error (`beat_timing_ms`)
+
+Measure the distance from each true R-peak to its nearest predicted R-peak,
+then repeat from predicted to true. Cap each distance at **300 ms** and average
+within each direction, then average the two directional means. Using both
+directions accounts for missed and extra beats, but matches are not one-to-one
+and the score is not a count of detection errors.
+
+**Example:** The true peaks are at **500 ms** and **1,300 ms**, and the model
+predicts one peak at **550 ms**.
+
+- True to predicted: 50 ms and 750 ms (capped to 300 ms), averaging **175 ms**.
+- Predicted to true: the nearest peak is **50 ms** away.
+- Final score: $(175+50)/2=$ **112.5 ms**.
+
+If only one side has detected peaks, the score is **300 ms**. If neither side
+has detected peaks, it is **0 ms**. That zero means there were no detected peak
+times to compare, not that the waveforms match.
+
+**Read the metrics together.** If the predicted beats have the right shape
+but arrive 80 ms late, `template_mae` can be low because it aligns the peaks,
+and `dtw_mae` can be low because the delay is inside its 100 ms band.
+`beat_timing_ms` can still show the delay. Conversely, a flat forecast can
+have low pointwise MAE while missing the beat shapes and timing altogether.
 
 ## Is the model memorizing?
 
